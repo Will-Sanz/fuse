@@ -1,6 +1,7 @@
 import type { Review } from './review';
 
-export const INLINE_REVIEW_URI = 'ui://fuse/review.html';
+// Hosts cache the card by URI. Bump this version when changing the bundled UI.
+export const INLINE_REVIEW_URI = 'ui://fuse/review-v2.html';
 export const INLINE_REVIEW_MIME = 'text/html;profile=mcp-app';
 
 export interface InlineReviewMetadata {

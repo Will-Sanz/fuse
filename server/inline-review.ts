@@ -124,35 +124,40 @@ export function registerInlineReview(
     previousClose?.();
   };
 
-  server.registerResource(
-    'fuse-review-ui',
-    INLINE_REVIEW_URI,
-    {
-      mimeType: INLINE_REVIEW_MIME,
-      description: 'Fuse inline review component; contains no review capabilities or source.',
-    },
-    async () => ({
-      contents: [
-        {
-          uri: INLINE_REVIEW_URI,
-          mimeType: INLINE_REVIEW_MIME,
-          text: readFileSync(
-            fileURLToPath(new URL('../dist/inline/review.html', import.meta.url)),
-            'utf8',
-          ),
-          _meta: {
-            ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: false },
-            'openai/ui': {
-              availableDisplayModes: ['inline', 'fullscreen'],
-              preferredDisplayMode: 'inline',
+  for (const [name, uri] of [
+    ['fuse-review-ui', INLINE_REVIEW_URI],
+    ['fuse-review-ui-legacy', 'ui://fuse/review.html'],
+  ]) {
+    server.registerResource(
+      name,
+      uri,
+      {
+        mimeType: INLINE_REVIEW_MIME,
+        description: 'Fuse inline review component; contains no review capabilities or source.',
+      },
+      async () => ({
+        contents: [
+          {
+            uri,
+            mimeType: INLINE_REVIEW_MIME,
+            text: readFileSync(
+              fileURLToPath(new URL('../dist/inline/review.html', import.meta.url)),
+              'utf8',
+            ),
+            _meta: {
+              ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: false },
+              'openai/ui': {
+                availableDisplayModes: ['inline', 'fullscreen'],
+                preferredDisplayMode: 'inline',
+              },
+              'openai/widgetShowCodexWidgetInline': true,
+              'openai/widgetHeightHint': 560,
             },
-            'openai/widgetShowCodexWidgetInline': true,
-            'openai/widgetHeightHint': 560,
           },
-        },
-      ],
-    }),
-  );
+        ],
+      }),
+    );
+  }
   server.registerTool(
     'fuse_present_review',
     {
