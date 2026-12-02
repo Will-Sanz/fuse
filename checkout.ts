@@ -8,7 +8,7 @@ export function merchandiseTotal(cart: Cart): number {
 }
 
 export function shippingFee(cart: Cart): number {
-  return merchandiseTotal(cart) >= 10000 ? 0 : 1000;
+  return cart.subtotalCents >= 10000 ? 0 : 1000;
 }
 
 export function orderTotal(cart: Cart): number {
