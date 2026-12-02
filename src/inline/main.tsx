@@ -12,6 +12,7 @@ type Result = {
   };
   isError?: boolean;
 };
+const readOnlyMessage = 'Review is read-only. Refresh to reconnect.';
 
 function App() {
   const [state, setState] = useState<{
@@ -44,6 +45,7 @@ function App() {
   const initialized = useRef(false);
   const canContinue = useRef(false);
   const actionPending = useRef(false);
+  const connecting = useRef(false);
   const call = useCallback(
     (method: string, params: object): Promise<unknown> =>
       new Promise((resolve, reject) => {
@@ -84,6 +86,7 @@ function App() {
     if (
       current.current &&
       (current.current.id !== review.id ||
+        current.current.repository !== review.repository ||
         current.current.revision > review.revision ||
         (notification &&
           current.current.revision === review.revision &&
@@ -117,15 +120,43 @@ function App() {
               previous.review.visual?.generationId === review.visual.generationId
             ? previous.visualPng
             : undefined,
-      pending: actionPending.current,
+      pending: actionPending.current || connecting.current,
       readOnly: !privateSession.current,
-      error:
-        review.behavioral && !privateSession.current
-          ? 'This host did not provide a private review session. Ask Codex to present this saved review again.'
-          : undefined,
+      error: privateSession.current ? undefined : previous.error,
     }));
     return review;
   }, []);
+  const reconnect = useCallback(async () => {
+    const review = current.current;
+    if (
+      !review?.behavioral ||
+      privateSession.current ||
+      connecting.current ||
+      actionPending.current
+    )
+      return;
+    connecting.current = true;
+    setState((previous) => ({ ...previous, pending: true, error: undefined }));
+    try {
+      // The initial notification can contain public data only. Read the saved review
+      // through the component so the host can deliver its private session.
+      const result = (await call('tools/call', {
+        name: 'fuse_present_review',
+        arguments: { repo: review.repository, id: review.id },
+      })) as Result;
+      if (initialized.current && !privateSession.current) accept(result, true);
+    } catch {
+      // A host can decline or time out. Refresh remains available for a manual retry.
+    } finally {
+      connecting.current = false;
+      if (initialized.current)
+        setState((previous) => ({
+          ...previous,
+          pending: actionPending.current,
+          error: privateSession.current ? undefined : readOnlyMessage,
+        }));
+    }
+  }, [accept, call]);
   useEffect(() => {
     let stopped = false;
     const receive = (event: MessageEvent) => {
@@ -140,7 +171,9 @@ function App() {
         else pending.resolve(message.result);
       } else if (initialized.current && message.method === 'ui/notifications/tool-result') {
         try {
-          accept(message.params, true);
+          const firstBehavioralReview = !current.current?.behavioral;
+          const review = accept(message.params, true);
+          if (firstBehavioralReview && review?.behavioral) void reconnect();
         } catch (error) {
           setState((previous) => ({
             ...previous,
@@ -206,12 +239,13 @@ function App() {
       requests.current.clear();
       privateSession.current = undefined;
     };
-  }, [accept, call]);
+  }, [accept, call, reconnect]);
   const act = useCallback(
     async (action: string, extra: Record<string, unknown> = {}) => {
       const review = current.current,
         session = privateSession.current;
-      if (actionPending.current || !review || session?.id !== review.id) return;
+      if (actionPending.current || connecting.current || !review || session?.id !== review.id)
+        return;
       actionPending.current = true;
       setState((previous) => ({ ...previous, pending: true, error: undefined }));
       try {
@@ -248,7 +282,7 @@ function App() {
           setState((previous) => ({
             ...previous,
             readOnly: true,
-            error: `${(error as Error).message} Ask Codex to present this saved review again.`,
+            error: `${(error as Error).message} ${readOnlyMessage}`,
           }));
           return;
         }
@@ -400,7 +434,7 @@ function App() {
       onConfirmBehavior={(behaviorId) => void act('confirm', { behaviorId })}
       onPreview={() => void act('preview')}
       onApply={(token) => void act('apply', { token })}
-      onRefresh={() => void act('refresh')}
+      onRefresh={() => void (privateSession.current ? act('refresh') : reconnect())}
       onOpenLegacy={() => void openLegacy()}
     />
   );

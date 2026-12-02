@@ -240,7 +240,7 @@ test('simulated host agent: choice resumes the current workflow, real Docker che
   let agentWork: Promise<void> | undefined, agentError: unknown;
   const frame = await mountResource(
     page,
-    result,
+    { content: result.content, structuredContent: result.structuredContent },
     (params) => client.callTool(params),
     '2026-01-26',
     560,
@@ -476,9 +476,10 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   const long = (result.structuredContent as unknown as { data: Review }).data;
   long.behavioral!.issue!.summary = 'Long source interaction '.repeat(60);
   long.behavioral!.explanation = 'This interaction needs careful review. '.repeat(45);
-  const frame = await mountResource(page, result, async () => {
-    throw new Error('No mutation allowed.');
-  });
+  let canDeliverSession = false;
+  const frame = await mountResource(page, result, async (params) =>
+    canDeliverSession ? client.callTool(params) : { structuredContent: { data: long } },
+  );
   await expect(frame.getByRole('button', { name: 'Review details' })).toBeVisible();
   expect(await frame.locator('.fuse-glass-root').evaluate((el) => el.clientHeight)).toBeLessThan(
     740,
@@ -486,7 +487,7 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   await frame.getByRole('button', { name: 'Review details' }).click();
   await expect(frame.locator('[data-glass-effect]')).toHaveAttribute('data-glass-effect', 'static');
   await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeDisabled();
-  await expect(frame.getByRole('alert')).toContainText('private review session');
+  await expect(frame.getByRole('alert')).toHaveText('Review is read-only. Refresh to reconnect.');
   await frame
     .locator('body')
     .evaluate(
@@ -513,7 +514,34 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   await frame.getByRole('button', { name: 'Hide details' }).focus();
   await page.keyboard.press('Escape');
   await expect(frame.getByRole('button', { name: 'Review details' })).toBeFocused();
-  expect(await page.evaluate('appCalls')).toEqual([]);
+  expect(await page.evaluate('appCalls')).toEqual(['fuse_present_review:']);
+  canDeliverSession = true;
+  await frame.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeEnabled();
+  await expect(frame.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate('appCalls')).toEqual(['fuse_present_review:', 'fuse_present_review:']);
+  expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent).toBeUndefined();
+});
+
+test('public-only initial delivery reconnects once without choosing a behavior', async ({
+  page,
+}) => {
+  const d = fixture(),
+    client = await clientFor(d.repo);
+  const result = await client.callTool({
+    name: 'fuse_present_review',
+    arguments: { id: d.review.id },
+  });
+  const frame = await mountResource(page, { content: result.content }, (params) =>
+    client.callTool(params),
+  );
+  const choice = frame.getByRole('button', { name: /Original subtotal eligibility/ });
+  await expect(choice).toBeEnabled();
+  expect(await page.evaluate('appCalls')).toEqual(['fuse_present_review:']);
+  expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent).toBeUndefined();
+  await choice.click();
+  await expect(frame.getByText(/Sent to this chat/)).toBeVisible();
+  expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent!.origin).toBe('human-panel');
 });
 
 test('simulated host: unsupported protocol negotiation stays read-only', async ({ page }) => {
@@ -873,9 +901,9 @@ test('simulated host: rejected human action disables stale controls until a new 
     content: [{ type: 'text', text: 'Inline review session expired or unavailable.' }],
   }));
   await frame.getByRole('button', { name: /Original subtotal eligibility/ }).click();
-  await expect(frame.getByRole('alert')).toContainText('Ask Codex to present');
+  await expect(frame.getByRole('alert')).toContainText('Refresh to reconnect');
   await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeDisabled();
-  await expect(frame.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled();
+  await expect(frame.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
   expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent).toBeUndefined();
   expect(await page.evaluate('uiMessages.length')).toBe(0);
 });
@@ -931,7 +959,7 @@ test('simulated host: fresh presentation recovers a rejected session in the same
   });
   const choice = frame.getByRole('button', { name: /Original subtotal eligibility/ });
   await choice.click();
-  await expect(frame.getByRole('alert')).toContainText('Ask Codex to present');
+  await expect(frame.getByRole('alert')).toContainText('Refresh to reconnect');
   await expect(choice).toBeDisabled();
   const fresh = await present();
   expect((fresh.structuredContent as unknown as { data: Review }).data.revision).toBe(

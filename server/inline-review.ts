@@ -12,10 +12,7 @@ import { confirmBehavior, sourceVersion } from './proposals';
 import { visualPng } from './visual-renderer';
 
 const lifetimeMs = 15 * 60 * 1000;
-const sessionError = () =>
-  new InputError(
-    'Inline review session expired or unavailable. Ask the agent to present this review again.',
-  );
+const sessionError = () => new InputError('Inline review session expired or unavailable.');
 const actionSchema = z
   .object({
     repo: z.string(),
@@ -166,6 +163,7 @@ export function registerInlineReview(
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: {
         ui: { resourceUri: INLINE_REVIEW_URI },
+        'openai/widgetAccessible': true,
         'openai/outputTemplate': INLINE_REVIEW_URI,
         'openai/ui': { preferredModelDisplayMode: 'inline' },
       },

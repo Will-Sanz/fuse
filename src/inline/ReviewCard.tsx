@@ -229,7 +229,12 @@ export function ReviewCard({
               {expanded ? 'Hide details' : 'Review details'}
               <span aria-hidden="true">{expanded ? '−' : '+'}</span>
             </button>
-            <Button size="sm" color="tertiary" isDisabled={pending || readOnly} onClick={onRefresh}>
+            <Button
+              size="sm"
+              color="tertiary"
+              isDisabled={pending || (readOnly && !b)}
+              onClick={onRefresh}
+            >
               Refresh
             </Button>
           </footer>
