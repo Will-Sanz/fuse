@@ -153,11 +153,12 @@ to `fuse_review` after each human interaction. The packaged
 
 ## Inline presentation candidate
 
-`fuse_present_review(repo, id)` reads the existing saved review and attaches the
-static `ui://fuse/review.html` resource. The resource is self-contained HTML with
-`text/html;profile=mcp-app`; its descriptor requests inline presentation. It does
-not inspect again or start another browser. Public review data stays in content
-and structuredContent; private `_meta.fuse` supplies component-only state.
+`fuse_present_review(repo, id)` reads the saved review and attaches the self-contained
+`ui://fuse/review-v2.html` card with MIME type `text/html;profile=mcp-app`. Both template
+descriptors point to this version. The original `ui://fuse/review.html` address remains
+readable for earlier cards. When updating the bundled UI, version its address so hosts
+fetch the new card. Public review data stays in content and structuredContent.
+Private `_meta.fuse` supplies component-only state.
 
 The registered `fuse_ui_action` is app-only. A known tool name alone confers no
 permission. Its private session is scoped to one connection/repository/review and

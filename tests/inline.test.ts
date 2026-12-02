@@ -207,7 +207,10 @@ describe('inline review authority', () => {
         const catalog = await client.listTools();
         const present = catalog.tools.find((t) => t.name === 'fuse_present_review')!;
         const action = catalog.tools.find((t) => t.name === 'fuse_ui_action')!;
+        const legacyUri = 'ui://fuse/review.html';
         expect(present._meta?.ui).toEqual({ resourceUri: INLINE_REVIEW_URI });
+        expect(present._meta?.['openai/outputTemplate']).toBe(INLINE_REVIEW_URI);
+        expect(INLINE_REVIEW_URI).not.toBe(legacyUri);
         expect(action._meta?.ui).toEqual({ visibility: ['app'] });
         expect(catalog.tools.some((t) => ['fuse_apply', 'fuse_confirm'].includes(t.name))).toBe(
           false,
@@ -222,7 +225,10 @@ describe('inline review authority', () => {
         expect(JSON.stringify(result.content)).not.toContain(capability);
         expect(JSON.stringify(result.structuredContent)).not.toContain(capability);
         const resource = await client.readResource({ uri: INLINE_REVIEW_URI });
+        expect(resource.contents[0].uri).toBe(INLINE_REVIEW_URI);
         expect(resource.contents[0].mimeType).toBe('text/html;profile=mcp-app');
+        const legacy = await client.readResource({ uri: legacyUri });
+        expect(legacy.contents[0]).toEqual({ ...resource.contents[0], uri: legacyUri });
         expect(JSON.stringify(resource)).not.toContain(capability);
         expect(JSON.stringify(resource)).not.toContain(d.review.id);
         for (const args of [{}, { capability: 'a'.repeat(64) }]) {
