@@ -4,7 +4,7 @@ export interface Cart {
 }
 
 export function merchandiseTotal(cart: Cart): number {
-  return cart.subtotalCents;
+  return cart.subtotalCents - cart.couponCents;
 }
 
 export function shippingFee(cart: Cart): number {
