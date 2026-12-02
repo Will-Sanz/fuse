@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Review } from '../../shared/review';
-import type { InlineHost } from '../../shared/inline';
 import { ReviewCard } from './ReviewCard';
 import './inline.css';
 
 type Result = {
-  structuredContent?: { data?: Review; inlineHost?: InlineHost };
+  structuredContent?: { data?: Review };
   content?: { type: string; text?: string }[];
   _meta?: {
     fuse?: { reviewId?: string; capability?: string; visualPng?: string; visualSvg?: string };
   };
   isError?: boolean;
 };
+const readOnlyMessage = 'Review is read-only. Refresh to reconnect.';
 
 function App() {
   const [state, setState] = useState<{
@@ -46,7 +46,6 @@ function App() {
   const canContinue = useRef(false);
   const actionPending = useRef(false);
   const connecting = useRef(false);
-  const triedInitialConnection = useRef(false);
   const call = useCallback(
     (method: string, params: object): Promise<unknown> =>
       new Promise((resolve, reject) => {
@@ -127,11 +126,10 @@ function App() {
     }));
     return review;
   }, []);
-  const connect = useCallback(async () => {
+  const reconnect = useCallback(async () => {
     const review = current.current;
     if (
       !review?.behavioral ||
-      review.status !== 'proposed' ||
       privateSession.current ||
       connecting.current ||
       actionPending.current
@@ -140,32 +138,23 @@ function App() {
     connecting.current = true;
     setState((previous) => ({ ...previous, pending: true, error: undefined }));
     try {
-      // A restored card can receive only the public tool result. Read the same saved
-      // review directly from the component. This never replays confirm, preview or apply.
+      // The initial notification can contain public data only. Read the saved review
+      // through the component so the host can deliver its private session.
       const result = (await call('tools/call', {
         name: 'fuse_present_review',
         arguments: { repo: review.repository, id: review.id },
       })) as Result;
-      if (!initialized.current || privateSession.current) return;
-      const accepted = accept(result, true);
-      if (accepted && privateSession.current) return;
-      const host = result.structuredContent?.inlineHost;
-      throw new Error(
-        host && !host.privateSessions
-          ? `Fuse does not support inline approvals on ${host.name} ${host.version}.`
-          : 'The host returned the review without a private session.',
-      );
-    } catch (error) {
-      if (initialized.current && !privateSession.current)
-        setState((previous) => ({
-          ...previous,
-          readOnly: true,
-          error: `Could not connect the inline controls. ${(error as Error).message}`,
-        }));
+      if (initialized.current && !privateSession.current) accept(result, true);
+    } catch {
+      // A host can decline or time out. Refresh remains available for a manual retry.
     } finally {
       connecting.current = false;
       if (initialized.current)
-        setState((previous) => ({ ...previous, pending: actionPending.current }));
+        setState((previous) => ({
+          ...previous,
+          pending: actionPending.current,
+          error: privateSession.current ? undefined : readOnlyMessage,
+        }));
     }
   }, [accept, call]);
   useEffect(() => {
@@ -182,11 +171,9 @@ function App() {
         else pending.resolve(message.result);
       } else if (initialized.current && message.method === 'ui/notifications/tool-result') {
         try {
+          const firstBehavioralReview = !current.current?.behavioral;
           const review = accept(message.params, true);
-          if (review?.behavioral && !triedInitialConnection.current) {
-            triedInitialConnection.current = true;
-            if (!privateSession.current) void connect();
-          }
+          if (firstBehavioralReview && review?.behavioral) void reconnect();
         } catch (error) {
           setState((previous) => ({
             ...previous,
@@ -252,12 +239,13 @@ function App() {
       requests.current.clear();
       privateSession.current = undefined;
     };
-  }, [accept, call, connect]);
+  }, [accept, call, reconnect]);
   const act = useCallback(
     async (action: string, extra: Record<string, unknown> = {}) => {
       const review = current.current,
         session = privateSession.current;
-      if (actionPending.current || !review || session?.id !== review.id) return;
+      if (actionPending.current || connecting.current || !review || session?.id !== review.id)
+        return;
       actionPending.current = true;
       setState((previous) => ({ ...previous, pending: true, error: undefined }));
       try {
@@ -294,7 +282,7 @@ function App() {
           setState((previous) => ({
             ...previous,
             readOnly: true,
-            error: `${(error as Error).message} Reconnect to read the latest saved decision.`,
+            error: `${(error as Error).message} ${readOnlyMessage}`,
           }));
           return;
         }
@@ -400,7 +388,7 @@ function App() {
       cancelAnimationFrame(frame);
     };
   }, []);
-  async function openLocalReview() {
+  async function openLegacy() {
     const review = current.current;
     if (!review) return;
     setState((previous) => ({ ...previous, pending: true, error: undefined }));
@@ -409,7 +397,7 @@ function App() {
         name: 'fuse_open_review',
         arguments: { repo: review.repository, id: review.id },
       })) as Result;
-      if (result.isError) throw new Error('The local review could not be opened.');
+      if (result.isError) throw new Error('The legacy browser review could not be opened.');
       const text = result.content?.find((item) => item.type === 'text')?.text;
       const url = new URL(JSON.parse(text || '{}').data?.url);
       if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname))
@@ -446,9 +434,8 @@ function App() {
       onConfirmBehavior={(behaviorId) => void act('confirm', { behaviorId })}
       onPreview={() => void act('preview')}
       onApply={(token) => void act('apply', { token })}
-      onRefresh={() => void act('refresh')}
-      onReconnect={() => void connect()}
-      onOpenLocalReview={() => void openLocalReview()}
+      onRefresh={() => void (privateSession.current ? act('refresh') : reconnect())}
+      onOpenLegacy={() => void openLegacy()}
     />
   );
 }

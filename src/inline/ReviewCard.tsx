@@ -11,8 +11,7 @@ export interface ReviewCardProps {
   error?: string;
   continuation?: string;
   readOnly?: boolean;
-  onReconnect?: () => void;
-  onOpenLocalReview?: () => void;
+  onOpenLegacy?: () => void;
   onConfirmBehavior: (id: string) => void;
   onPreview: () => void;
   onApply: (token: string) => void;
@@ -27,8 +26,7 @@ export function ReviewCard({
   error,
   continuation,
   readOnly = false,
-  onReconnect,
-  onOpenLocalReview,
+  onOpenLegacy,
   onConfirmBehavior,
   onPreview,
   onApply,
@@ -150,27 +148,11 @@ export function ReviewCard({
           {!b && (
             <section className="fuse-inline-stage">
               <p>Code choices for this saved review are available in the legacy review.</p>
-              {onOpenLocalReview && (
-                <Button
-                  size="sm"
-                  color="secondary"
-                  isDisabled={pending}
-                  onClick={onOpenLocalReview}
-                >
+              {onOpenLegacy && (
+                <Button size="sm" color="secondary" isDisabled={pending} onClick={onOpenLegacy}>
                   Open legacy browser review
                 </Button>
               )}
-            </section>
-          )}
-          {b && readOnly && !applied && (
-            <section className="fuse-inline-stage" aria-label="Connect review controls">
-              {pending && <p role="status">Connecting to the saved review…</p>}
-              <Button size="sm" color="secondary" isDisabled={pending} onClick={onReconnect}>
-                Reconnect inline
-              </Button>
-              <Button size="sm" color="tertiary" isDisabled={pending} onClick={onOpenLocalReview}>
-                Open local review
-              </Button>
             </section>
           )}
           {issue && !selected && !applied && (
@@ -247,7 +229,12 @@ export function ReviewCard({
               {expanded ? 'Hide details' : 'Review details'}
               <span aria-hidden="true">{expanded ? '−' : '+'}</span>
             </button>
-            <Button size="sm" color="tertiary" isDisabled={pending || readOnly} onClick={onRefresh}>
+            <Button
+              size="sm"
+              color="tertiary"
+              isDisabled={pending || (readOnly && !b)}
+              onClick={onRefresh}
+            >
               Refresh
             </Button>
           </footer>

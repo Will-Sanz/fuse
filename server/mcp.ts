@@ -254,7 +254,6 @@ export function createMcp(boundRepo?: string) {
       description:
         'Return a local browser link for the human to inspect the visual, choose behavior, and explicitly create the change. Does not apply code.',
       inputSchema: { repo: repoInput, id: z.string() },
-      _meta: { 'openai/widgetAccessible': true },
     },
     async ({ repo, id }) => {
       const store = storeFor(repo);

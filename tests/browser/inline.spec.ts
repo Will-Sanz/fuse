@@ -476,14 +476,10 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   const long = (result.structuredContent as unknown as { data: Review }).data;
   long.behavioral!.issue!.summary = 'Long source interaction '.repeat(60);
   long.behavioral!.explanation = 'This interaction needs careful review. '.repeat(45);
-  const frame = await mountResource(page, result, async () => {
-    return {
-      structuredContent: {
-        data: long,
-        inlineHost: { name: 'other-client', version: '1', privateSessions: false },
-      },
-    };
-  });
+  let canDeliverSession = false;
+  const frame = await mountResource(page, result, async (params) =>
+    canDeliverSession ? client.callTool(params) : { structuredContent: { data: long } },
+  );
   await expect(frame.getByRole('button', { name: 'Review details' })).toBeVisible();
   expect(await frame.locator('.fuse-glass-root').evaluate((el) => el.clientHeight)).toBeLessThan(
     740,
@@ -491,8 +487,7 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   await frame.getByRole('button', { name: 'Review details' }).click();
   await expect(frame.locator('[data-glass-effect]')).toHaveAttribute('data-glass-effect', 'static');
   await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeDisabled();
-  await expect(frame.getByRole('alert')).toContainText('other-client 1');
-  await expect(frame.getByRole('button', { name: 'Open local review' })).toBeEnabled();
+  await expect(frame.getByRole('alert')).toHaveText('Review is read-only. Refresh to reconnect.');
   await frame
     .locator('body')
     .evaluate(
@@ -520,6 +515,12 @@ test('simulated host: reduced motion and missing capability retain a compact rea
   await page.keyboard.press('Escape');
   await expect(frame.getByRole('button', { name: 'Review details' })).toBeFocused();
   expect(await page.evaluate('appCalls')).toEqual(['fuse_present_review:']);
+  canDeliverSession = true;
+  await frame.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeEnabled();
+  await expect(frame.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate('appCalls')).toEqual(['fuse_present_review:', 'fuse_present_review:']);
+  expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent).toBeUndefined();
 });
 
 test('public-only initial delivery reconnects once without choosing a behavior', async ({
@@ -900,9 +901,9 @@ test('simulated host: rejected human action disables stale controls until a new 
     content: [{ type: 'text', text: 'Inline review session expired or unavailable.' }],
   }));
   await frame.getByRole('button', { name: /Original subtotal eligibility/ }).click();
-  await expect(frame.getByRole('alert')).toContainText('Reconnect to read');
+  await expect(frame.getByRole('alert')).toContainText('Refresh to reconnect');
   await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeDisabled();
-  await expect(frame.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled();
+  await expect(frame.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
   expect(new LocalStore(d.repo).get(d.review.id).behavioral!.intent).toBeUndefined();
   expect(await page.evaluate('uiMessages.length')).toBe(0);
 });
@@ -958,7 +959,7 @@ test('simulated host: fresh presentation recovers a rejected session in the same
   });
   const choice = frame.getByRole('button', { name: /Original subtotal eligibility/ });
   await choice.click();
-  await expect(frame.getByRole('alert')).toContainText('Reconnect to read');
+  await expect(frame.getByRole('alert')).toContainText('Refresh to reconnect');
   await expect(choice).toBeDisabled();
   const fresh = await present();
   expect((fresh.structuredContent as unknown as { data: Review }).data.revision).toBe(

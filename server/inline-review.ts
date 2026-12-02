@@ -12,10 +12,7 @@ import { confirmBehavior, sourceVersion } from './proposals';
 import { visualPng } from './visual-renderer';
 
 const lifetimeMs = 15 * 60 * 1000;
-const sessionError = () =>
-  new InputError(
-    'Inline review session expired or unavailable. Ask the agent to present this review again.',
-  );
+const sessionError = () => new InputError('Inline review session expired or unavailable.');
 const actionSchema = z
   .object({
     repo: z.string(),
@@ -162,15 +159,7 @@ export function registerInlineReview(
       description:
         'Present the SAVED review as an inline Fuse card in the current coding client. Does not inspect again, open a browser, choose behavior, or apply code. The developer uses component controls for human decisions. If no inline UI appears, report the unsupported host; open a browser only when explicitly requested.',
       inputSchema: { repo: repoInput, id: z.string().uuid() },
-      outputSchema: z.object({
-        schemaVersion: z.literal(1),
-        data: z.unknown(),
-        inlineHost: z.object({
-          name: z.string(),
-          version: z.string(),
-          privateSessions: z.boolean(),
-        }),
-      }),
+      outputSchema: z.object({ schemaVersion: z.literal(1), data: z.unknown() }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: {
         ui: { resourceUri: INLINE_REVIEW_URI },
@@ -181,22 +170,7 @@ export function registerInlineReview(
     },
     async ({ repo, id }) => {
       const store = storeFor(repo);
-      const client = server.server.getClientVersion();
-      const privateSessions = supportsPrivateMetadata();
-      const presentation = inline.present(store, store.get(id), privateSessions);
-      const structuredContent = {
-        ...presentation.structuredContent,
-        inlineHost: {
-          name: client?.name ?? 'unidentified client',
-          version: client?.version ?? '',
-          privateSessions,
-        },
-      };
-      return {
-        ...presentation,
-        structuredContent,
-        content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
-      };
+      return { ...inline.present(store, store.get(id), supportsPrivateMetadata()) };
     },
   );
   server.registerTool(
