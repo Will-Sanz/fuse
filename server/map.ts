@@ -14,7 +14,7 @@ import { commit, git, root } from './git';
  * always produces the same map. AI labels, if any, are layered on later and never add edges.
  */
 
-export const MAP_VERSION = 2;
+export const MAP_VERSION = 3;
 export const mapLimits = {
   files: 2000,
   fileBytes: 100_000,
@@ -30,8 +30,13 @@ export interface MapFile {
   test: boolean;
   exports: string[];
   functions: string[];
-  /** A short hash of each top-level function's source, to tell which functions a change touched. */
+  /**
+   * A short hash of each top-level function's source, to tell which functions a change touched.
+   * Top-level code outside functions (route registrations, setup) is hashed as MODULE.
+   */
   functionHashes: Record<string, string>;
+  /** Shared data each top-level function reads or writes: `db:<model>` (Prisma) and `env:<NAME>`. */
+  functionData: Record<string, string[]>;
   /** Every top-level declared name: functions, classes, interfaces, types, enums and variables. */
   declarations: string[];
   /** Invisible or bidirectional Unicode outside a leading BOM. A finding in its own right. */
@@ -64,6 +69,10 @@ export interface RepoMap {
   /** Imports of tracked files the map does not analyze (styles, assets, JS without allowJs). */
   notAnalyzed: { from: string; specifier: string; target: string }[];
   calls: CallEdge[];
+  /** Hash of each data model declared outside TypeScript (Prisma schema), as `db:<model>`. */
+  dataModels: Record<string, string>;
+  /** Models each model relates to, so a schema change reaches queries on related models. */
+  dataRelations: Record<string, string[]>;
   folders: { path: string; files: string[] }[];
   metrics: Record<string, FileMetrics>;
   cycles: string[][];
@@ -282,9 +291,83 @@ function topLevelDeclarations(sf: SourceFile) {
   }
   return [...names].sort(byString);
 }
+/** Owner name for code that runs at the top level of a file, outside any function. */
+export const MODULE = '(module)';
+const isTopFunction = (statement: Node) =>
+  (Node.isFunctionDeclaration(statement) && !!statement.getName()) ||
+  (Node.isVariableStatement(statement) &&
+    statement.getDeclarations().some((d) => {
+      const init = d.getInitializer();
+      return !!init && (Node.isArrowFunction(init) || Node.isFunctionExpression(init));
+    }));
+/** Data keys a piece of code touches: Prisma models through `prisma.<model>` and env vars. */
+function dataKeys(node: Node) {
+  const keys = new Set<string>();
+  for (const access of node.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
+    const target = access.getExpression();
+    const name = access.getName();
+    if (
+      Node.isIdentifier(target) &&
+      /^(prisma|db|client)$/i.test(target.getText()) &&
+      !name.startsWith('$')
+    )
+      keys.add(`db:${name.toLowerCase()}`);
+    if (target.getText() === 'process.env') keys.add(`env:${name}`);
+  }
+  for (const access of node.getDescendantsOfKind(SyntaxKind.ElementAccessExpression)) {
+    const arg = access.getArgumentExpression();
+    if (access.getExpression().getText() === 'process.env' && arg && Node.isStringLiteral(arg))
+      keys.add(`env:${arg.getLiteralValue()}`);
+  }
+  return [...keys].sort(byString);
+}
+function functionData(sf: SourceFile) {
+  const out: Record<string, string[]> = {};
+  const add = (name: string, keys: string[]) => {
+    if (keys.length) out[name] = [...new Set([...(out[name] ?? []), ...keys])].sort(byString);
+  };
+  for (const statement of sf.getStatements()) {
+    if (Node.isFunctionDeclaration(statement) && statement.getName())
+      add(statement.getName()!, dataKeys(statement));
+    else if (isTopFunction(statement) && Node.isVariableStatement(statement))
+      for (const d of statement.getDeclarations()) add(d.getName(), dataKeys(d));
+    else add(MODULE, dataKeys(statement));
+  }
+  return out;
+}
+/** Each Prisma model's text, hashed, so a schema change counts as changing that model's data. */
+function prismaModels(text: string) {
+  const out: Record<string, string> = {};
+  for (const m of text.matchAll(/^\s*model\s+(\w+)\s*\{[\s\S]*?^\s*\}/gm))
+    out[`db:${m[1].toLowerCase()}`] = createHash('sha256').update(m[0]).digest('hex').slice(0, 16);
+  return out;
+}
+/** Which models each model points to through relation fields (`articles Article[]`). */
+function prismaRelations(text: string) {
+  const out: Record<string, string[]> = {};
+  const models = [...text.matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)];
+  const names = new Set(models.map((m) => m[1]));
+  for (const [, name, body] of models) {
+    const targets = [...body.matchAll(/^\s*\w+\s+(\w+)/gm)]
+      .map((f) => f[1])
+      .filter((t) => names.has(t) && t !== name);
+    if (targets.length)
+      out[`db:${name.toLowerCase()}`] = [
+        ...new Set(targets.map((t) => `db:${t.toLowerCase()}`)),
+      ].sort(byString);
+  }
+  return out;
+}
+
 function functionHashes(sf: SourceFile) {
   const out: Record<string, string> = {};
   const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+  const moduleCode = sf
+    .getStatements()
+    .filter((st) => !isTopFunction(st) && !Node.isImportDeclaration(st))
+    .map((st) => st.getText())
+    .join('\n');
+  if (moduleCode.trim()) out[MODULE] = hash(moduleCode);
   for (const statement of sf.getStatements()) {
     if (Node.isFunctionDeclaration(statement) && statement.getName())
       out[statement.getName()!] = hash(statement.getText());
@@ -347,6 +430,19 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
     'Edges are static imports and statically resolvable calls at one commit. Callbacks, dynamic dispatch, conditions and runtime configuration are not modeled.',
   ];
 
+  const schemas = entries.filter(
+    (e) => e.path.endsWith('.prisma') && e.mode.startsWith('100') && e.size <= mapLimits.fileBytes,
+  );
+  const schemaText = readBlobs(
+    top,
+    schemas.slice(0, 20).map((e) => e.oid),
+  );
+  const dataModels: Record<string, string> = {};
+  const dataRelations: Record<string, string[]> = {};
+  for (const e of schemas.slice(0, 20)) {
+    Object.assign(dataModels, prismaModels(schemaText.get(e.oid) ?? ''));
+    Object.assign(dataRelations, prismaRelations(schemaText.get(e.oid) ?? ''));
+  }
   const tsconfigs = entries.filter(
     (e) => /(^|\/)tsconfig[^/]*\.json$/.test(e.path) && e.mode.startsWith('100'),
   );
@@ -554,6 +650,7 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
       exports: [...sf.getExportedDeclarations().keys()].sort(byString),
       functions: topLevelFunctions(sf),
       functionHashes: functionHashes(sf),
+      functionData: functionData(sf),
       declarations: topLevelDeclarations(sf),
       hiddenUnicode: HIDDEN.test(body.replace(/^\uFEFF/, '')),
       ...(SECRET_PATH.test(path)
@@ -573,20 +670,32 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
     warnings.push('Time budget reached before call analysis; calls are omitted.');
   else
     for (const [path, sf] of sources) {
-      for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-        const callee = call.getExpression();
-        // Direct calls (f()) and calls through a namespace import (ns.f()).
-        const name = Node.isIdentifier(callee)
-          ? callee
-          : Node.isPropertyAccessExpression(callee) && Node.isIdentifier(callee.getExpression())
-            ? callee.getNameNode()
-            : undefined;
-        if (!name) continue;
-        const owner = ownerName(call);
-        if (!owner) continue;
+      // Uses, not just calls: f(), ns.f() and references such as router.get('/', handler),
+      // which is how frameworks wire code together. Code outside functions is owned by MODULE.
+      for (const name of sf.getDescendantsOfKind(SyntaxKind.Identifier)) {
+        const parent = name.getParent();
+        if (
+          !parent ||
+          (declarationName(parent) === name.getText() &&
+            (parent as { getNameNode?: () => Node }).getNameNode?.() === name)
+        )
+          continue;
+        if (
+          Node.isPropertyAccessExpression(parent) &&
+          parent.getExpression() === name &&
+          !Node.isCallExpression(parent.getParent())
+        )
+          continue;
+        if (
+          Node.isImportSpecifier(parent) ||
+          Node.isExportSpecifier(parent) ||
+          Node.isImportClause(parent)
+        )
+          continue;
         let symbol = name.getSymbol();
-        if (symbol?.isAlias()) symbol = symbol.getAliasedSymbol() ?? symbol;
-        const declaration = symbol?.getDeclarations().find((d) => declarationName(d));
+        if (!symbol) continue;
+        if (symbol.isAlias()) symbol = symbol.getAliasedSymbol() ?? symbol;
+        const declaration = symbol.getDeclarations().find((d) => declarationName(d));
         if (!declaration) continue;
         const targetPath = rel(declaration.getSourceFile().getFilePath());
         const targetName = declarationName(declaration);
@@ -596,6 +705,7 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
           : Node.isSourceFile(declaration.getParent()?.getParent()?.getParent());
         if (!topLevel || !topLevelFunctions(sources.get(targetPath)!).includes(targetName))
           continue;
+        const owner = ownerName(name) ?? MODULE;
         const from = `${path}#${owner}`,
           to = `${targetPath}#${targetName}`;
         if (from !== to) calls.set(`${from}\0${to}`, { from, to, crossFile: path !== targetPath });
@@ -657,6 +767,8 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
     notAnalyzed: [...notAnalyzed.values()].sort(
       (a, b) => byString(a.from, b.from) || byString(a.specifier, b.specifier),
     ),
+    dataModels,
+    dataRelations,
     calls: [...calls.values()].sort((a, b) => byString(a.from, b.from) || byString(a.to, b.to)),
     folders: [...folders]
       .map(([path, fs]) => ({ path, files: fs }))
@@ -839,14 +951,91 @@ export function changedFunctions(base: RepoMap, head: RepoMap) {
   return out.sort(byString);
 }
 
+/** Data models whose schema a side changed, as `db:<model>`. */
+export function changedData(base: RepoMap, head: RepoMap) {
+  const x = base.dataModels ?? {},
+    y = head.dataModels ?? {};
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])]
+    .filter((k) => x[k] !== y[k])
+    .sort(byString);
+}
+
+/** Helpers used by more functions than this are too common to count as a meaningful link. */
+export const HUB_LIMIT = 10;
+
+export interface SharedLink {
+  kind: 'helper' | 'data';
+  /** The shared helper (`path#name`) or data key (`db:article`, `env:JWT_SECRET`). */
+  via: string;
+  /** The changed function (or `db:` model for a schema change) on each side that uses it. */
+  a: string;
+  b: string;
+}
+
+/**
+ * Changes that never call each other but meet through something both use: the same helper
+ * function, the same database model, or the same environment variable. These are how most
+ * Git-clean conflicts in application code connect.
+ */
+function sharedLinks(
+  base: RepoMap,
+  a: RepoMap,
+  b: RepoMap,
+  fnA: string[],
+  fnB: string[],
+  calls: CallEdge[],
+) {
+  const usedBy = new Map<string, Set<string>>();
+  for (const c of calls) usedBy.set(c.to, (usedBy.get(c.to) ?? new Set()).add(c.from));
+  const uses = (fn: string) => new Set(calls.filter((c) => c.from === fn).map((c) => c.to));
+  const dataOf = (map: RepoMap, fn: string) => {
+    const at = fn.lastIndexOf('#');
+    return (
+      map.files.find((f) => f.path === fn.slice(0, at))?.functionData?.[fn.slice(at + 1)] ?? []
+    );
+  };
+  // Each side's touch points: helpers its changed functions use, and data they or it change.
+  const side = (map: RepoMap, fns: string[], schema: string[]) => {
+    const helpers = new Map<string, string>();
+    const data = new Map<string, string>();
+    for (const fn of fns) {
+      for (const h of uses(fn))
+        if ((usedBy.get(h)?.size ?? 0) <= HUB_LIMIT && !helpers.has(h)) helpers.set(h, fn);
+      for (const d of [...dataOf(map, fn), ...dataOf(base, fn)]) if (!data.has(d)) data.set(d, fn);
+    }
+    for (const d of schema) {
+      data.set(d, d);
+      // A schema change also reaches models related to it, in either direction.
+      const rel = { ...base.dataRelations, ...map.dataRelations };
+      for (const r of rel[d] ?? []) if (!data.has(r)) data.set(r, d);
+      for (const [m, targets] of Object.entries(rel))
+        if (targets.includes(d) && !data.has(m)) data.set(m, d);
+    }
+    return { helpers, data };
+  };
+  const sa = side(a, fnA, changedData(base, a)),
+    sb = side(b, fnB, changedData(base, b));
+  const links: SharedLink[] = [];
+  for (const [h, fa] of sa.helpers)
+    if (sb.helpers.has(h)) links.push({ kind: 'helper', via: h, a: fa, b: sb.helpers.get(h)! });
+  for (const [d, fa] of sa.data)
+    if (sb.data.has(d)) links.push({ kind: 'data', via: d, a: fa, b: sb.data.get(d)! });
+  return links.sort((x, y) => byString(x.kind + x.via, y.kind + y.via));
+}
+
 export function possibleInteractions(base: RepoMap, a: RepoMap, b: RepoMap) {
   const changedA = changedFiles(base, a),
     changedB = changedFiles(base, b);
+  // Tests are evidence, not behavior: two sides adding tests that share a helper is not a link.
+  const tests = new Set(
+    [...base.files, ...a.files, ...b.files].filter((f) => f.test).map((f) => f.path),
+  );
+  const inTest = (id: string) => tests.has(id.slice(0, id.lastIndexOf('#')));
   // Function level first: callers that reach a function each side changed. Sharper than files,
   // and the union of all three call graphs catches a side that starts calling the other's change.
-  const fnA = changedFunctions(base, a),
-    fnB = changedFunctions(base, b);
-  const calls = [...base.calls, ...a.calls, ...b.calls];
+  const fnA = changedFunctions(base, a).filter((f) => !inTest(f)),
+    fnB = changedFunctions(base, b).filter((f) => !inTest(f));
+  const calls = [...base.calls, ...a.calls, ...b.calls].filter((c) => !inTest(c.from));
   const callConeA = coneOver(calls, fnA),
     callConeB = coneOver(calls, fnB);
   const live = new Set(
@@ -872,6 +1061,7 @@ export function possibleInteractions(base: RepoMap, a: RepoMap, b: RepoMap) {
     changedFunctionsA: fnA,
     changedFunctionsB: fnB,
     functionInteractions,
+    sharedLinks: sharedLinks(base, a, b, fnA, fnB, calls),
     interactions: [...coneA.keys()]
       .filter((p) => coneB.has(p) && exists.has(p))
       .map((file) => ({ file, viaA: coneA.get(file)!, viaB: coneB.get(file)! }))
@@ -892,4 +1082,65 @@ export function mapBranches(repo: string, base: string, a: string, b: string) {
     diffB: diffMaps(maps.base, maps.b),
     maps,
   };
+}
+
+export interface MeetingPoint {
+  kind: 'direct' | 'data' | 'caller' | 'helper' | 'module';
+  /** Where they meet: a function, a helper, or a data key. */
+  at: string;
+  /** The changed code on each side that reaches it. */
+  a: string;
+  b: string;
+  /** Call path from the meeting point to each side's change, for callers. */
+  viaA?: string[];
+  viaB?: string[];
+}
+const STRENGTH: Record<MeetingPoint['kind'], number> = {
+  direct: 0,
+  data: 1,
+  caller: 2,
+  helper: 3,
+  module: 4,
+};
+/**
+ * Every link between the two sides, strongest first: one side's change uses the other's
+ * directly; both touch the same data; a function calls into both; both use the same helper;
+ * a router or index file registers both (weakest, since it registers almost everything).
+ */
+export function meetingPoints(r: ReturnType<typeof possibleInteractions>): MeetingPoint[] {
+  const out: MeetingPoint[] = [];
+  const isModule = (id: string) => id.endsWith(`#${MODULE}`);
+  for (const i of r.functionInteractions) {
+    const a = i.viaA.at(-1)!,
+      b = i.viaB.at(-1)!;
+    const kind =
+      i.viaA.length === 1 || i.viaB.length === 1
+        ? 'direct'
+        : isModule(i.function)
+          ? 'module'
+          : 'caller';
+    out.push({ kind, at: i.function, a, b, viaA: i.viaA, viaB: i.viaB });
+  }
+  for (const l of r.sharedLinks) out.push({ kind: l.kind, at: l.via, a: l.a, b: l.b });
+  return out
+    .map((p) =>
+      p.kind !== 'module' && isModule(p.a) && isModule(p.b) ? { ...p, kind: 'module' as const } : p,
+    )
+    .sort(
+      (x, y) =>
+        STRENGTH[x.kind] - STRENGTH[y.kind] ||
+        (x.viaA?.length ?? 0) +
+          (x.viaB?.length ?? 0) -
+          ((y.viaA?.length ?? 0) + (y.viaB?.length ?? 0)) ||
+        byString(x.at, y.at),
+    );
+}
+
+/** The links worth showing first: the strongest kind, and for callers only the nearest ones. */
+export function topPoints(points: MeetingPoint[]) {
+  const shown = points.filter((p) => p.kind !== 'module');
+  const first = shown.filter((p) => p.kind === shown[0]?.kind);
+  const dist = (p: MeetingPoint) => (p.viaA?.length ?? 0) + (p.viaB?.length ?? 0);
+  const best = Math.min(...first.map(dist));
+  return first.filter((p) => dist(p) === best);
 }

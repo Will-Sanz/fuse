@@ -52,7 +52,8 @@
     "meeting": "node scripts/meeting.mjs",
     "meeting:verify": "node scripts/meeting.mjs --verify --no-open",
     "package:check": "npm run build && node scripts/verify-package.mjs",
-    "test:containers": "node -e \"if (!process.env.FUSE_TEST_IMAGE) { console.error('Set FUSE_TEST_IMAGE to a prepared Docker image ID.'); process.exit(1); }\" && vitest run tests/behavioral.test.ts"
+    "test:containers": "node -e \"if (!process.env.FUSE_TEST_IMAGE) { console.error('Set FUSE_TEST_IMAGE to a prepared Docker image ID.'); process.exit(1); }\" && vitest run tests/behavioral.test.ts",
+    "eval:meet": "tsx eval/meet.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

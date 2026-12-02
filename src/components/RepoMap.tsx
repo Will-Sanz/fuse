@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle } from '@untitledui/icons';
 import { Button } from '../untitledui/components/base/buttons/button';
 import { LoadingIndicator } from '../untitledui/components/application/loading-indicator/loading-indicator';
@@ -44,6 +44,14 @@ interface Interaction {
   viaA: string[];
   viaB: string[];
 }
+interface MeetingPoint {
+  kind: 'direct' | 'data' | 'caller' | 'helper' | 'module';
+  at: string;
+  a: string;
+  b: string;
+  viaA?: string[];
+  viaB?: string[];
+}
 interface FunctionInteraction {
   function: string;
   viaA: string[];
@@ -56,6 +64,7 @@ type Overlay =
       changedB: string[];
       interactions: Interaction[];
       functionInteractions: FunctionInteraction[];
+      meetingPoints: MeetingPoint[];
       notes: string[];
       summary: { folderEdges: FolderEdge[] };
       diffA: { crossFolderAdded: FolderEdge[] };
@@ -398,6 +407,62 @@ const Fn = ({ id, withFile = true }: { id: string; withFile?: boolean }) => {
     </>
   );
 };
+const isData = (id: string) => /^(db|env):/.test(id);
+const DataName = ({ id }: { id: string }) =>
+  id.startsWith('db:') ? (
+    <>
+      the <code className="map-path">{id.slice(3)}</code> table
+    </>
+  ) : (
+    <>
+      the <code className="map-path">{id.slice(4)}</code> environment variable
+    </>
+  );
+const Side = ({ id }: { id: string }) =>
+  isData(id) ? (
+    <>
+      the <code className="map-path">{id.slice(3)}</code> schema
+    </>
+  ) : (
+    <Fn id={id} />
+  );
+const KIND_TITLE: Record<MeetingPoint['kind'], string> = {
+  direct: 'One change uses the other',
+  data: 'Both use the same data',
+  caller: 'One function uses both changes',
+  helper: 'Both use the same helper',
+  module: 'Registered in the same file',
+};
+/** One link between the sides: what each side changed, and where they meet. */
+function MeetPoint({ point: p, sides }: { point: MeetingPoint; sides: { a: string; b: string } }) {
+  const line = (k: 'a' | 'b', body: ReactNode) => (
+    <p className="map-via">
+      <span className="side-tag" data-side={k} title={sides[k]} aria-hidden="true">
+        {k.toUpperCase()}
+      </span>
+      <span>
+        <span className="sr-only">
+          Change {k.toUpperCase()} ({sides[k]}):{' '}
+        </span>
+        {body}
+      </span>
+    </p>
+  );
+  const changed = (id: string) => (
+    <>
+      changed <Side id={id} />
+    </>
+  );
+  return (
+    <div className="meet">
+      <p className="meet-kind">{KIND_TITLE[p.kind]}</p>
+      <p className="meet-file">{isData(p.at) ? <DataName id={p.at} /> : <Fn id={p.at} />}</p>
+      {line('a', changed(p.a))}
+      {line('b', changed(p.b))}
+    </div>
+  );
+}
+
 /** Nearest meetings only: everything at the shortest combined distance. */
 function nearestOf<T extends { viaA: string[]; viaB: string[] }>(list: T[]) {
   if (!list.length) return { first: [] as T[], rest: [] as T[] };
@@ -439,7 +504,13 @@ export function ReviewMap({
     : 0;
   const first = overlay.interactions.filter((i) => i.viaA.length + i.viaB.length === nearest);
   const further = overlay.interactions.filter((i) => !first.includes(i));
-  const fnMeet = nearestOf(overlay.functionInteractions ?? []);
+  const points = (overlay.meetingPoints ?? []).filter((p) => p.kind !== 'module');
+  const dist = (p: MeetingPoint) => (p.viaA?.length ?? 0) + (p.viaB?.length ?? 0);
+  const firstKind = points.filter((p) => p.kind === points[0]?.kind);
+  const strongest = firstKind
+    .filter((p) => dist(p) === Math.min(...firstKind.map(dist)))
+    .slice(0, 3);
+  const routerOnly = !points.length && (overlay.meetingPoints ?? []).length > 0;
   /** How the meeting file reaches a side's change, in import order. */
   const route = (via: string[]) =>
     via.length === 1 ? (
@@ -477,60 +548,26 @@ export function ReviewMap({
           {first.length ? ` The changes meet in ${first.map((i) => i.file).join(', ')}.` : ''}
         </figcaption>
       </figure>
-      {fnMeet.first.length > 0 && (
+      {points.length > 0 && (
         <div className="meet-list">
-          {fnMeet.first.slice(0, 4).map((i) => (
-            <div className="meet" key={i.function}>
-              <p className="meet-file">
-                <Fn id={i.function} />
-              </p>
-              {(['a', 'b'] as const).map((k) => {
-                const via = k === 'a' ? i.viaA : i.viaB;
-                return (
-                  <p className="map-via" key={k}>
-                    <span className="side-tag" data-side={k} title={sides[k]} aria-hidden="true">
-                      {k.toUpperCase()}
-                    </span>
-                    <span>
-                      <span className="sr-only">
-                        Change {k.toUpperCase()} ({sides[k]}):{' '}
-                      </span>
-                      {via.length === 1 ? (
-                        'changed this function'
-                      ) : (
-                        <>
-                          calls <Fn id={via[via.length - 1]} />
-                          {via.length > 2 && (
-                            <>
-                              {' '}
-                              through{' '}
-                              {via.slice(1, -1).map((f, n) => (
-                                <Fragment key={f}>
-                                  {n > 0 && ', '}
-                                  <Fn id={f} withFile={false} />
-                                </Fragment>
-                              ))}
-                            </>
-                          )}
-                          , which {k.toUpperCase()} changed
-                        </>
-                      )}
-                    </span>
-                  </p>
-                );
-              })}
-            </div>
+          {strongest.map((p) => (
+            <MeetPoint key={p.kind + p.at + p.a + p.b} point={p} sides={sides} />
           ))}
-          <More shown={Math.min(4, fnMeet.first.length)} total={fnMeet.first.length} />
-          {fnMeet.rest.length > 0 && (
+          {points.length > strongest.length && (
             <p className="map-hint">
-              {plural(fnMeet.rest.length, 'more function')} further up the call chain also reach
-              both changes.
+              {plural(points.length - strongest.length, 'weaker link')} between the two sides,
+              through shared code further away.
             </p>
           )}
         </div>
       )}
-      {fnMeet.first.length > 0 ? null : first.length ? (
+      {routerOnly && (
+        <p className="map-hint">
+          The two sides only meet in a router or index file that registers both. That link is
+          usually incidental.
+        </p>
+      )}
+      {points.length > 0 || routerOnly ? null : first.length ? (
         <div className="meet-list">
           {first.slice(0, 6).map((i) => (
             <div className="meet" key={i.file}>

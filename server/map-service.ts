@@ -6,6 +6,10 @@ import { InputError } from './engine';
 import { commit } from './git';
 import { LocalStore } from './local-store';
 import {
+  MODULE,
+  meetingPoints,
+  topPoints,
+  type MeetingPoint,
   MAP_VERSION,
   mapLimits,
   buildMap,
@@ -204,18 +208,20 @@ export function mapFocus(map: RepoMap, path: string) {
   };
 }
 
-/** Files to outline as the meeting point: the nearest function meetings, else the nearest files. */
+const fileOfPoint = (id: string) => (id.includes('#') ? id.slice(0, id.lastIndexOf('#')) : null);
+/** Files to outline as the meeting point: those of the strongest links, else the nearest files. */
 export function meetingFiles(overlay: {
-  functionInteractions: { function: string; viaA: string[]; viaB: string[] }[];
+  meetingPoints: MeetingPoint[];
   interactions: { file: string; viaA: string[]; viaB: string[] }[];
 }) {
-  return overlay.functionInteractions.length
-    ? firstMeetings(overlay.functionInteractions).map((i) =>
-        i.function.slice(0, i.function.lastIndexOf('#')),
-      )
-    : overlay.interactions.length
-      ? firstMeetings(overlay.interactions).map((i) => i.file)
-      : [];
+  const strongest = topPoints(overlay.meetingPoints);
+  const files = strongest
+    .flatMap((p) =>
+      p.kind === 'data' ? [fileOfPoint(p.a), fileOfPoint(p.b)] : [fileOfPoint(p.at)],
+    )
+    .filter((f): f is string => !!f);
+  if (files.length) return [...new Set(files)];
+  return overlay.interactions.length ? firstMeetings(overlay.interactions).map((i) => i.file) : [];
 }
 /** The interactions nearest the changes: where the two sides first come together. */
 export function firstMeetings<T extends { viaA: string[]; viaB: string[] }>(interactions: T[]) {
@@ -224,9 +230,12 @@ export function firstMeetings<T extends { viaA: string[]; viaB: string[] }>(inte
 }
 export function branchOverlay(repo: string, base: string, a: string, b: string) {
   const maps = { base: cachedMap(repo, base), a: cachedMap(repo, a), b: cachedMap(repo, b) };
+  const found = possibleInteractions(maps.base, maps.a, maps.b);
   return {
     commits: { base: maps.base.commit, a: maps.a.commit, b: maps.b.commit },
-    ...possibleInteractions(maps.base, maps.a, maps.b),
+    ...found,
+    /** Every link between the two sides, strongest first. */
+    meetingPoints: meetingPoints(found),
     diffA: summarizeDiff(diffMaps(maps.base, maps.a)),
     diffB: summarizeDiff(diffMaps(maps.base, maps.b)),
     note: 'A possible interaction means a file depends on something each side changed. It is a review candidate with import paths as evidence, not proof of a behavioral conflict.',
@@ -347,25 +356,46 @@ export async function mapView(request: MapRequest) {
   };
 }
 
+const fnName = (id: string) => {
+  const name = id.slice(id.lastIndexOf('#') + 1);
+  return name === MODULE ? `top-level code in ${fileOfPoint(id)}` : `${name}()`;
+};
+const dataName = (key: string) =>
+  key.startsWith('db:') ? `the ${key.slice(3)} table` : `the ${key.slice(4)} environment variable`;
+/** One plain sentence per link, for people and agents. */
+export function describePoint(p: MeetingPoint) {
+  const side = (id: string) => (id.startsWith('db:') ? `the ${id.slice(3)} schema` : fnName(id));
+  switch (p.kind) {
+    case 'direct':
+      return p.viaA?.length === 1
+        ? `A changed ${fnName(p.a)}, which B's ${fnName(p.b)} uses through ${fnName(p.at)}.`
+        : `B changed ${fnName(p.b)}, which A's ${fnName(p.a)} uses through ${fnName(p.at)}.`;
+    case 'data':
+      return `A's ${side(p.a)} and B's ${side(p.b)} both use ${dataName(p.at)}.`;
+    case 'caller':
+    case 'module':
+      return `${fnName(p.at)} uses both A's ${fnName(p.a)} and B's ${fnName(p.b)}.`;
+    case 'helper':
+      return `A's ${fnName(p.a)} and B's ${fnName(p.b)} both use ${fnName(p.at)}.`;
+  }
+}
+
 /**
- * A short, bounded answer to "where do these two changes meet?" for agents: the nearest functions
- * that call into both sides' changes, then the nearest files that import both. Never throws;
- * a review it can't map says why.
+ * A short, bounded answer to "where do these two changes meet?" for agents: the strongest links
+ * first, each with one plain sentence. Never throws; a review it can't map says why.
  */
 export function whereChangesMeet(review: Review) {
   try {
     const overlay = reviewOverlay(review);
     if ('unavailable' in overlay) return { unavailable: overlay.unavailable };
-    const fns = overlay.functionInteractions.length
-      ? firstMeetings(overlay.functionInteractions)
-      : [];
-    const files = overlay.interactions.length ? firstMeetings(overlay.interactions) : [];
+    const points = overlay.meetingPoints.filter((p) => p.kind !== 'module');
     return {
-      functions: fns.slice(0, 5),
-      otherFunctions: overlay.functionInteractions.length - Math.min(fns.length, 5),
-      files: files.slice(0, 5),
-      otherFiles: overlay.interactions.length - Math.min(files.length, 5),
-      note: 'Static call and import paths at the reviewed commits: where to look, not proof of a conflict. Each path starts at the meeting point and ends at the changed code.',
+      // Strongest first: direct use, shared data, a common caller, a shared helper.
+      links: points.slice(0, 5).map((p) => ({ ...p, says: describePoint(p) })),
+      otherLinks: Math.max(0, points.length - 5),
+      routerOnly: points.length === 0 && overlay.meetingPoints.length > 0,
+      files: overlay.interactions.length ? firstMeetings(overlay.interactions).slice(0, 5) : [],
+      note: 'Static links at the reviewed commits: where to look, not proof of a conflict. On a 42-case benchmark these links found every conflict but also linked most compatible changes, so use them as evidence for the check, not as its verdict.',
     };
   } catch (error) {
     return { unavailable: `The repository map couldn’t be built: ${(error as Error).message}` };

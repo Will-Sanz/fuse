@@ -819,6 +819,10 @@ main {
   display: grid;
   gap: 4px;
 }
+.meet-kind {
+  font-size: 12px;
+  color: #667085;
+}
 .meet-file .map-path {
   font-weight: 600;
 }

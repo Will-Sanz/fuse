@@ -19,6 +19,8 @@ import {
 } from '../server/local';
 import { LocalStore } from '../server/local-store';
 import { createSemanticDemo, createDemo } from '../server/demo';
+import { describePoint } from '../server/map-service';
+import { topPoints, type MeetingPoint } from '../server/map';
 import type { Review } from '../shared/review';
 import { shellQuote } from '../shared/shell';
 
@@ -64,6 +66,7 @@ export function describeMap(data: Record<string, unknown>) {
     cycles?: string[][];
     interactions?: { file: string; viaA: string[]; viaB: string[] }[];
     functionInteractions?: { function: string; viaA: string[]; viaB: string[] }[];
+    meetingPoints?: MeetingPoint[];
     changedA?: string[];
     changedB?: string[];
     file?: { path: string };
@@ -72,37 +75,29 @@ export function describeMap(data: Record<string, unknown>) {
     impact?: { dependents: number };
   };
   if (d.interactions) {
-    const fn = (id: string) => {
-      const at = id.lastIndexOf('#');
-      return `${id.slice(at + 1)}() in ${id.slice(0, at)}`;
-    };
-    const nearest = <T extends { viaA: string[]; viaB: string[] }>(list: T[]) => {
-      const best = Math.min(...list.map((i) => i.viaA.length + i.viaB.length));
-      return list.filter((i) => i.viaA.length + i.viaB.length === best);
-    };
-    const fns = d.functionInteractions ?? [];
+    const points = (d.meetingPoints ?? []).filter((p) => p.kind !== 'module');
     const lines = [
       `A changed: ${d.changedA?.join(', ') || 'nothing'}`,
       `B changed: ${d.changedB?.join(', ') || 'nothing'}`,
       '',
     ];
-    if (fns.length) {
-      const first = nearest(fns);
-      lines.push('Both changes meet in:');
-      for (const i of first)
+    if (points.length) {
+      const top = topPoints(points).slice(0, 5);
+      lines.push('Where the changes meet:');
+      for (const p of top) lines.push(`  ${describePoint(p)}`);
+      if (points.length > top.length)
         lines.push(
-          `  ${fn(i.function)}`,
-          `    A: calls ${i.viaA.length > 1 ? fn(i.viaA[i.viaA.length - 1]) : 'nothing; A changed it'}`,
-          `    B: calls ${i.viaB.length > 1 ? fn(i.viaB[i.viaB.length - 1]) : 'nothing; B changed it'}`,
+          `  ${points.length - top.length} weaker link${points.length - top.length === 1 ? '' : 's'} through shared code further away.`,
         );
-      if (fns.length > first.length)
-        lines.push(`  ${fns.length - first.length} more functions reach both through these.`);
+    } else if ((d.meetingPoints ?? []).length) {
+      lines.push('The sides only meet in a router or index file that registers both.');
     } else if (d.interactions.length) {
+      const best = Math.min(...d.interactions.map((i) => i.viaA.length + i.viaB.length));
       lines.push('Files that import both changes:');
-      for (const i of nearest(d.interactions))
+      for (const i of d.interactions.filter((x) => x.viaA.length + x.viaB.length === best))
         lines.push(`  ${i.file}`, `    A: ${i.viaA.join(' -> ')}`, `    B: ${i.viaB.join(' -> ')}`);
-    } else lines.push('No function or file reaches code changed on both sides.');
-    lines.push('', 'Static call and import paths: where to look, not proof of a conflict.');
+    } else lines.push('No code reaches changes from both sides.');
+    lines.push('', 'Static links: where to look, not proof of a conflict.');
     return lines.join('\n');
   }
   if (d.file)

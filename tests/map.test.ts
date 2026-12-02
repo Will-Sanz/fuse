@@ -3,7 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { buildMap, diffMaps, impactCone, mapBranches } from '../server/map';
+import {
+  buildMap,
+  diffMaps,
+  impactCone,
+  mapBranches,
+  meetingPoints,
+  possibleInteractions,
+} from '../server/map';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((p) => rmSync(p, { recursive: true, force: true })));
@@ -281,5 +288,120 @@ describe('review fixes', () => {
     expect(edges).toContain('src/c.ts [require,value]');
     expect(edges).toContain('src/d.ts [dynamic]');
     expect(map.calls.map((c) => `${c.from} -> ${c.to}`)).toContain('src/use.ts#go -> src/c.ts#c');
+  });
+});
+
+describe('shared links', () => {
+  const app = {
+    'prisma/schema.prisma':
+      'model Article {\n  id Int @id\n  title String\n  tags Tag[]\n}\n\nmodel Tag {\n  id Int @id\n  name String\n  articles Article[]\n}\n',
+    'src/db.ts': 'export const prisma: any = {};\n',
+    'src/hash.ts': 'export function hashPassword(p: string) { return p; }\n',
+    'src/tags/create.ts':
+      "import { prisma } from '../db';\nexport function createTag(name: string) { return prisma.tag.create({ data: { name } }); }\n",
+    'src/tags/get.ts':
+      "import { prisma } from '../db';\nexport function getTag(name: string) { return prisma.tag.findUnique({ where: { name } }); }\n",
+    'src/users/register.ts':
+      "import { hashPassword } from '../hash';\nexport function register(p: string) { return hashPassword(p); }\n",
+    'src/users/login.ts':
+      "import { hashPassword } from '../hash';\nexport function login(p: string) { return hashPassword(p); }\n",
+    'src/routes.ts':
+      "import { getTag } from './tags/get';\nimport { register } from './users/register';\nconst router = { get: (..._: unknown[]) => 0 };\nrouter.get('/tags', getTag);\nrouter.get('/register', register);\n",
+    'src/config.ts': 'export function secret() { return process.env.JWT_SECRET; }\n',
+    'src/tokens.ts': "export function sign() { return process.env['JWT_SECRET']; }\n",
+  };
+  const kinds = (repo: string, a: string, b: string) =>
+    meetingPoints(
+      possibleInteractions(buildMap(repo, 'main'), buildMap(repo, a), buildMap(repo, b)),
+    );
+
+  it('links changes that touch the same database table', () => {
+    const repo = repoWith(app);
+    commitOn(repo, 'agent-a', 'main', {
+      'src/tags/create.ts': app['src/tags/create.ts'].replace(
+        '{ name }',
+        '{ name: name.toLowerCase() }',
+      ),
+    });
+    commitOn(repo, 'agent-b', 'main', {
+      'src/tags/get.ts': app['src/tags/get.ts'].replace('findUnique', 'findFirst'),
+    });
+    expect(kinds(repo, 'agent-a', 'agent-b')[0]).toMatchObject({
+      kind: 'data',
+      at: 'db:tag',
+      a: 'src/tags/create.ts#createTag',
+      b: 'src/tags/get.ts#getTag',
+    });
+  });
+
+  it('links a schema change to queries on related models', () => {
+    const repo = repoWith(app);
+    commitOn(repo, 'agent-a', 'main', {
+      'prisma/schema.prisma': app['prisma/schema.prisma'].replace(
+        'title String',
+        'title String\n  deletedAt DateTime?',
+      ),
+    });
+    commitOn(repo, 'agent-b', 'main', {
+      'src/tags/get.ts': app['src/tags/get.ts'].replace('findUnique', 'findFirst'),
+    });
+    expect(kinds(repo, 'agent-a', 'agent-b')).toContainEqual(
+      expect.objectContaining({ kind: 'data', at: 'db:tag', a: 'db:article' }),
+    );
+  });
+
+  it('links changes that use the same helper, and changes that read the same env var', () => {
+    const repo = repoWith(app);
+    commitOn(repo, 'agent-a', 'main', {
+      'src/users/register.ts': app['src/users/register.ts'].replace(
+        'hashPassword(p)',
+        'hashPassword(p.trim())',
+      ),
+      'src/config.ts': 'export function secret() { return process.env.JWT_SECRET ?? "x"; }\n',
+    });
+    commitOn(repo, 'agent-b', 'main', {
+      'src/users/login.ts': app['src/users/login.ts'].replace(
+        'hashPassword(p)',
+        'hashPassword(p) + ""',
+      ),
+      'src/tokens.ts': "export function sign() { return process.env['JWT_SECRET'] + '!'; }\n",
+    });
+    const found = kinds(repo, 'agent-a', 'agent-b');
+    expect(found).toContainEqual(expect.objectContaining({ kind: 'data', at: 'env:JWT_SECRET' }));
+    expect(found).toContainEqual(
+      expect.objectContaining({ kind: 'helper', at: 'src/hash.ts#hashPassword' }),
+    );
+  });
+
+  it('counts handlers registered by reference, and ranks router-only links last', () => {
+    const repo = repoWith(app);
+    commitOn(repo, 'agent-a', 'main', {
+      'src/tags/get.ts': app['src/tags/get.ts'].replace('findUnique', 'findFirst'),
+    });
+    commitOn(repo, 'agent-b', 'main', {
+      'src/users/register.ts': app['src/users/register.ts'].replace(
+        'hashPassword(p)',
+        'hashPassword(p) + 1',
+      ),
+    });
+    const found = kinds(repo, 'agent-a', 'agent-b');
+    expect(found.map((p) => p.kind)).toEqual(['module']);
+    expect(found[0].at).toBe('src/routes.ts#(module)');
+  });
+
+  it('ignores links that exist only through tests', () => {
+    const repo = repoWith({
+      ...app,
+      'tests/helpers.ts': 'export function makeUser() { return 1; }\n',
+    });
+    commitOn(repo, 'agent-a', 'main', {
+      'tests/a.test.ts': "import { makeUser } from './helpers';\nmakeUser();\n",
+      'src/config.ts': 'export function secret() { return "a"; }\n',
+    });
+    commitOn(repo, 'agent-b', 'main', {
+      'tests/b.test.ts': "import { makeUser } from './helpers';\nmakeUser();\n",
+      'src/hash.ts': 'export function hashPassword(p: string) { return p + "b"; }\n',
+    });
+    expect(kinds(repo, 'agent-a', 'agent-b').filter((p) => p.kind !== 'module')).toEqual([]);
   });
 });
