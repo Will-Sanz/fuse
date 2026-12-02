@@ -1,0 +1,47 @@
+name: Check inline review privacy on Codex 0.171
+on:
+  push:
+    branches: ['test/codex-0171-fuse-privacy']
+permissions:
+  contents: read
+jobs:
+  host-privacy:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Install the exact published Codex engine
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p "$RUNNER_TEMP/fuse-codex"
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://github.com/openai/codex/releases/download/rust-v0.171.0-alpha.13.2/codex-package-aarch64-apple-darwin.tar.gz' \
+            --output "$RUNNER_TEMP/fuse-codex.tar.gz"
+          printf '%s  %s\n' '2f903678f0aa5dbb0bb8fdafcbaa45847948d78482e97901aa302886363012b6' "$RUNNER_TEMP/fuse-codex.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/fuse-codex.tar.gz" -C "$RUNNER_TEMP/fuse-codex"
+          probe_binary="$(find "$RUNNER_TEMP/fuse-codex" -path '*/bin/codex' -print -quit)"
+          if [[ -z "$probe_binary" ]]; then
+            probe_binary="$(find "$RUNNER_TEMP/fuse-codex" -type f -name codex -print -quit)"
+          fi
+          test -x "$probe_binary"
+          "$probe_binary" --version | tee "$RUNNER_TEMP/fuse-codex-version"
+          grep -F '0.171.0-alpha.13.2' "$RUNNER_TEMP/fuse-codex-version"
+          find "$RUNNER_TEMP/fuse-codex" -path '*/Contents/MacOS/codex' -exec shasum -a 256 {} \;
+          cat > "$RUNNER_TEMP/fuse-codex-probe" <<'SH'
+          #!/usr/bin/env bash
+          exec "$FUSE_PROBE_CODEX_BIN" -c features.code_mode=true "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/fuse-codex-probe"
+          printf 'FUSE_PROBE_CODEX_BIN=%s\n' "$probe_binary" >> "$GITHUB_ENV"
+          printf 'FUSE_CODEX_BINARY=%s\n' "$RUNNER_TEMP/fuse-codex-probe" >> "$GITHUB_ENV"
+      - name: Verify component metadata stays out of model input
+        run: node scripts/host-probe/projection.mjs
+      - name: Verify accepted and rejected component actions stay out of model input
+        run: node scripts/host-probe/appserver.mjs
