@@ -81,6 +81,7 @@ describe('inline review authority', () => {
     ['unknown-client', '1', true],
     ['codex-mcp-client', '0.166.0-alpha.5.2', true],
     ['codex-mcp-client', '0.167.0-alpha.3.3', true],
+    ['codex-mcp-client', '0.171.0-alpha.13.3', true],
   ])('keeps unsupported client %s@%s read-only (UI declaration: %s)', async (name, version, ui) => {
     const d = fixture(),
       server = createMcp(d.repo),
@@ -191,7 +192,7 @@ describe('inline review authority', () => {
     ).toThrow(/verification/);
     expect(readFileSync(join(d.repo, 'checkout.ts'))).toEqual(before);
   });
-  it.each(['0.166.0-alpha.5.1', '0.167.0-alpha.3.2'])(
+  it.each(['0.166.0-alpha.5.1', '0.167.0-alpha.3.2', '0.171.0-alpha.13.2'])(
     'grants reviewed client %s private actions; generic calls still require a capability',
     async (version) => {
       const d = fixture(),

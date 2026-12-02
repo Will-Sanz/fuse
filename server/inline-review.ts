@@ -118,7 +118,7 @@ export function registerInlineReview(
     const client = server.server.getClientVersion();
     return (
       client?.name === 'codex-mcp-client' &&
-      ['0.166.0-alpha.5.1', '0.167.0-alpha.3.2'].includes(client.version)
+      ['0.166.0-alpha.5.1', '0.167.0-alpha.3.2', '0.171.0-alpha.13.2'].includes(client.version)
     );
   };
   const previousClose = server.server.onclose;
