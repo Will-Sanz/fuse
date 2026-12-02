@@ -11,7 +11,8 @@ export interface ReviewCardProps {
   error?: string;
   continuation?: string;
   readOnly?: boolean;
-  onOpenLegacy?: () => void;
+  onReconnect?: () => void;
+  onOpenLocalReview?: () => void;
   onConfirmBehavior: (id: string) => void;
   onPreview: () => void;
   onApply: (token: string) => void;
@@ -26,7 +27,8 @@ export function ReviewCard({
   error,
   continuation,
   readOnly = false,
-  onOpenLegacy,
+  onReconnect,
+  onOpenLocalReview,
   onConfirmBehavior,
   onPreview,
   onApply,
@@ -148,11 +150,27 @@ export function ReviewCard({
           {!b && (
             <section className="fuse-inline-stage">
               <p>Code choices for this saved review are available in the legacy review.</p>
-              {onOpenLegacy && (
-                <Button size="sm" color="secondary" isDisabled={pending} onClick={onOpenLegacy}>
+              {onOpenLocalReview && (
+                <Button
+                  size="sm"
+                  color="secondary"
+                  isDisabled={pending}
+                  onClick={onOpenLocalReview}
+                >
                   Open legacy browser review
                 </Button>
               )}
+            </section>
+          )}
+          {b && readOnly && !applied && (
+            <section className="fuse-inline-stage" aria-label="Connect review controls">
+              {pending && <p role="status">Connecting to the saved review…</p>}
+              <Button size="sm" color="secondary" isDisabled={pending} onClick={onReconnect}>
+                Reconnect inline
+              </Button>
+              <Button size="sm" color="tertiary" isDisabled={pending} onClick={onOpenLocalReview}>
+                Open local review
+              </Button>
             </section>
           )}
           {issue && !selected && !applied && (

@@ -8,6 +8,11 @@ export interface InlineReviewMetadata {
   capability?: string;
   visualPng?: string;
 }
+export interface InlineHost {
+  name: string;
+  version: string;
+  privateSessions: boolean;
+}
 export interface InlineReviewResult {
   content: { type: 'text'; text: string }[];
   structuredContent: { schemaVersion: 1; data: Review };

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Review } from '../../shared/review';
+import type { InlineHost } from '../../shared/inline';
 import { ReviewCard } from './ReviewCard';
 import './inline.css';
 
 type Result = {
-  structuredContent?: { data?: Review };
+  structuredContent?: { data?: Review; inlineHost?: InlineHost };
   content?: { type: string; text?: string }[];
   _meta?: {
     fuse?: { reviewId?: string; capability?: string; visualPng?: string; visualSvg?: string };
@@ -44,6 +45,8 @@ function App() {
   const initialized = useRef(false);
   const canContinue = useRef(false);
   const actionPending = useRef(false);
+  const connecting = useRef(false);
+  const triedInitialConnection = useRef(false);
   const call = useCallback(
     (method: string, params: object): Promise<unknown> =>
       new Promise((resolve, reject) => {
@@ -84,6 +87,7 @@ function App() {
     if (
       current.current &&
       (current.current.id !== review.id ||
+        current.current.repository !== review.repository ||
         current.current.revision > review.revision ||
         (notification &&
           current.current.revision === review.revision &&
@@ -117,15 +121,53 @@ function App() {
               previous.review.visual?.generationId === review.visual.generationId
             ? previous.visualPng
             : undefined,
-      pending: actionPending.current,
+      pending: actionPending.current || connecting.current,
       readOnly: !privateSession.current,
-      error:
-        review.behavioral && !privateSession.current
-          ? 'This host did not provide a private review session. Ask Codex to present this saved review again.'
-          : undefined,
+      error: privateSession.current ? undefined : previous.error,
     }));
     return review;
   }, []);
+  const connect = useCallback(async () => {
+    const review = current.current;
+    if (
+      !review?.behavioral ||
+      review.status !== 'proposed' ||
+      privateSession.current ||
+      connecting.current ||
+      actionPending.current
+    )
+      return;
+    connecting.current = true;
+    setState((previous) => ({ ...previous, pending: true, error: undefined }));
+    try {
+      // A restored card can receive only the public tool result. Read the same saved
+      // review directly from the component. This never replays confirm, preview or apply.
+      const result = (await call('tools/call', {
+        name: 'fuse_present_review',
+        arguments: { repo: review.repository, id: review.id },
+      })) as Result;
+      if (!initialized.current || privateSession.current) return;
+      const accepted = accept(result, true);
+      if (accepted && privateSession.current) return;
+      const host = result.structuredContent?.inlineHost;
+      throw new Error(
+        host && !host.privateSessions
+          ? `Fuse does not support inline approvals on ${host.name} ${host.version}.`
+          : 'The host returned the review without a private session.',
+      );
+    } catch (error) {
+      if (initialized.current && !privateSession.current)
+        setState((previous) => ({
+          ...previous,
+          readOnly: true,
+          error: `Could not connect the inline controls. ${(error as Error).message}`,
+        }));
+    } finally {
+      connecting.current = false;
+      if (initialized.current)
+        setState((previous) => ({ ...previous, pending: actionPending.current }));
+    }
+  }, [accept, call]);
   useEffect(() => {
     let stopped = false;
     const receive = (event: MessageEvent) => {
@@ -140,7 +182,11 @@ function App() {
         else pending.resolve(message.result);
       } else if (initialized.current && message.method === 'ui/notifications/tool-result') {
         try {
-          accept(message.params, true);
+          const review = accept(message.params, true);
+          if (review?.behavioral && !triedInitialConnection.current) {
+            triedInitialConnection.current = true;
+            if (!privateSession.current) void connect();
+          }
         } catch (error) {
           setState((previous) => ({
             ...previous,
@@ -206,7 +252,7 @@ function App() {
       requests.current.clear();
       privateSession.current = undefined;
     };
-  }, [accept, call]);
+  }, [accept, call, connect]);
   const act = useCallback(
     async (action: string, extra: Record<string, unknown> = {}) => {
       const review = current.current,
@@ -248,7 +294,7 @@ function App() {
           setState((previous) => ({
             ...previous,
             readOnly: true,
-            error: `${(error as Error).message} Ask Codex to present this saved review again.`,
+            error: `${(error as Error).message} Reconnect to read the latest saved decision.`,
           }));
           return;
         }
@@ -354,7 +400,7 @@ function App() {
       cancelAnimationFrame(frame);
     };
   }, []);
-  async function openLegacy() {
+  async function openLocalReview() {
     const review = current.current;
     if (!review) return;
     setState((previous) => ({ ...previous, pending: true, error: undefined }));
@@ -363,7 +409,7 @@ function App() {
         name: 'fuse_open_review',
         arguments: { repo: review.repository, id: review.id },
       })) as Result;
-      if (result.isError) throw new Error('The legacy browser review could not be opened.');
+      if (result.isError) throw new Error('The local review could not be opened.');
       const text = result.content?.find((item) => item.type === 'text')?.text;
       const url = new URL(JSON.parse(text || '{}').data?.url);
       if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname))
@@ -401,7 +447,8 @@ function App() {
       onPreview={() => void act('preview')}
       onApply={(token) => void act('apply', { token })}
       onRefresh={() => void act('refresh')}
-      onOpenLegacy={() => void openLegacy()}
+      onReconnect={() => void connect()}
+      onOpenLocalReview={() => void openLocalReview()}
     />
   );
 }
