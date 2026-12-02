@@ -1,0 +1,45 @@
+name: Checkout before and after
+on:
+  pull_request:
+    branches: [demo/checkout-before]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the verifier and unchanged checkout test
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+          git show "$BASE:verification/Dockerfile" | docker build -t checkout-verifier -
+          for side in before after; do
+            git show "$BASE:policy.test.mjs" > "$RUNNER_TEMP/$side/policy.test.mjs"
+            git show "$BASE:package.json" > "$RUNNER_TEMP/$side/package.json"
+          done
+          git show "$BASE:checkout.ts" > "$RUNNER_TEMP/before/checkout.ts"
+          git show "$HEAD:checkout.ts" > "$RUNNER_TEMP/after/checkout.ts"
+      - name: Show the failing baseline and passing correction
+        run: |
+          check() {
+            side=$1; shift
+            docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 384m --pids-limit 64 -v "$RUNNER_TEMP/$side:/project:ro" checkout-verifier "$@"
+          }
+          check before tsc --noEmit --strict --target ES2023 checkout.ts
+          check after tsc --noEmit --strict --target ES2023 checkout.ts
+          set +e
+          check before node --test policy.test.mjs > "$RUNNER_TEMP/baseline.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/baseline.log"
+          test "$result" -eq 1
+          grep -F 'original-subtotal eligibility: 12000/3000' "$RUNNER_TEMP/baseline.log"
+          check after node --test policy.test.mjs
+          echo 'Both versions compile. The same checkout policy test fails on the clean merge and passes on the correction.' >> "$GITHUB_STEP_SUMMARY"
