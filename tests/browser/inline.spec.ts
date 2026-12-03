@@ -207,7 +207,7 @@ function fixture() {
   return { ...d, review: r };
 }
 async function clientFor(repo: string) {
-  const client = new Client({ name: 'codex-mcp-client', version: '0.166.0-alpha.5.1' });
+  const client = new Client({ name: 'codex-mcp-client', version: '0.173.0-alpha.4.1' });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
@@ -460,6 +460,37 @@ test('simulated host: glass edges stay dark across display scales, widths and ho
       expect(edge.peakWhiteFraction, JSON.stringify({ ...result, edge })).toBeLessThan(0.05);
       expect(edge.minOpaqueFraction, JSON.stringify({ ...result, edge })).toBeGreaterThan(0.95);
     }
+});
+
+test('unverified client explains the disabled buttons and opens the saved local review on request', async ({
+  page,
+}) => {
+  const d = fixture();
+  const result = {
+    structuredContent: { data: d.review, unsupportedHost: 'codex-mcp-client future' },
+  };
+  const frame = await mountResource(page, result, async ({ name, arguments: args }) => {
+    expect(name).toBe('fuse_open_review');
+    expect(args).toEqual({ repo: d.repo, id: d.review.id });
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ data: { url: 'http://127.0.0.1:3001/?review=' + d.review.id } }),
+        },
+      ],
+    };
+  });
+  await expect(frame.getByRole('alert')).toContainText('codex-mcp-client future');
+  await expect(frame.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+  await expect(frame.getByRole('button', { name: /Original subtotal eligibility/ })).toBeDisabled();
+  expect(await page.evaluate(() => (window as unknown as { appCalls: string[] }).appCalls)).toEqual(
+    [],
+  );
+  await frame.getByRole('button', { name: 'Open local review' }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { appCalls: string[] }).appCalls))
+    .toEqual(['fuse_open_review:', 'open-link']);
 });
 
 test('simulated host: reduced motion and missing capability retain a compact read-only card', async ({

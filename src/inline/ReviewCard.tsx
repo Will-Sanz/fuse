@@ -11,6 +11,7 @@ export interface ReviewCardProps {
   error?: string;
   continuation?: string;
   readOnly?: boolean;
+  unsupportedHost?: boolean;
   onOpenLegacy?: () => void;
   onConfirmBehavior: (id: string) => void;
   onPreview: () => void;
@@ -26,6 +27,7 @@ export function ReviewCard({
   error,
   continuation,
   readOnly = false,
+  unsupportedHost = false,
   onOpenLegacy,
   onConfirmBehavior,
   onPreview,
@@ -123,6 +125,11 @@ export function ReviewCard({
           <p className="fuse-inline-error" role="alert">
             {error}
           </p>
+        )}
+        {unsupportedHost && onOpenLegacy && (
+          <Button size="sm" color="secondary" isDisabled={pending} onClick={onOpenLegacy}>
+            Open local review
+          </Button>
         )}
         <div className="fuse-inline-main">
           {visual && failedVisual !== visual ? (
@@ -232,7 +239,7 @@ export function ReviewCard({
             <Button
               size="sm"
               color="tertiary"
-              isDisabled={pending || (readOnly && !b)}
+              isDisabled={pending || unsupportedHost || (readOnly && !b)}
               onClick={onRefresh}
             >
               Refresh

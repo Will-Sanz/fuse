@@ -115,7 +115,12 @@ export function registerInlineReview(
     const client = server.server.getClientVersion();
     return (
       client?.name === 'codex-mcp-client' &&
-      ['0.166.0-alpha.5.1', '0.167.0-alpha.3.2', '0.171.0-alpha.13.2'].includes(client.version)
+      [
+        '0.166.0-alpha.5.1',
+        '0.167.0-alpha.3.2',
+        '0.171.0-alpha.13.2',
+        '0.173.0-alpha.4.1',
+      ].includes(client.version)
     );
   };
   const previousClose = server.server.onclose;
@@ -126,6 +131,7 @@ export function registerInlineReview(
 
   for (const [name, uri] of [
     ['fuse-review-ui', INLINE_REVIEW_URI],
+    ['fuse-review-ui-v2', 'ui://fuse/review-v2.html'],
     ['fuse-review-ui-legacy', 'ui://fuse/review.html'],
   ]) {
     server.registerResource(
@@ -164,7 +170,11 @@ export function registerInlineReview(
       description:
         'Present the SAVED review as an inline Fuse card in the current coding client. Does not inspect again, open a browser, choose behavior, or apply code. The developer uses component controls for human decisions. If no inline UI appears, report the unsupported host; open a browser only when explicitly requested.',
       inputSchema: { repo: repoInput, id: z.string().uuid() },
-      outputSchema: z.object({ schemaVersion: z.literal(1), data: z.unknown() }),
+      outputSchema: z.object({
+        schemaVersion: z.literal(1),
+        data: z.unknown(),
+        unsupportedHost: z.string().optional(),
+      }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: {
         ui: { resourceUri: INLINE_REVIEW_URI },
@@ -175,7 +185,20 @@ export function registerInlineReview(
     },
     async ({ repo, id }) => {
       const store = storeFor(repo);
-      return { ...inline.present(store, store.get(id), supportsPrivateMetadata()) };
+      const supported = supportsPrivateMetadata();
+      const review = store.get(id);
+      const result = inline.present(store, review, supported);
+      if (!supported && review.behavioral) {
+        const client = server.server.getClientVersion();
+        const unsupportedHost = client ? `${client.name} ${client.version}` : 'this client';
+        const payload = { ...result.structuredContent, unsupportedHost };
+        return {
+          ...result,
+          structuredContent: payload,
+          content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
+        };
+      }
+      return { ...result };
     },
   );
   server.registerTool(

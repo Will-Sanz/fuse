@@ -82,6 +82,7 @@ describe('inline review authority', () => {
     ['codex-mcp-client', '0.166.0-alpha.5.2', true],
     ['codex-mcp-client', '0.167.0-alpha.3.3', true],
     ['codex-mcp-client', '0.171.0-alpha.13.3', true],
+    ['codex-mcp-client', '0.173.0-alpha.4.2', true],
   ])('keeps unsupported client %s@%s read-only (UI declaration: %s)', async (name, version, ui) => {
     const d = fixture(),
       server = createMcp(d.repo),
@@ -107,6 +108,7 @@ describe('inline review authority', () => {
       });
       expect(result.isError).not.toBe(true);
       expect((result._meta as { fuse: { capability?: string } }).fuse.capability).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({ unsupportedHost: `${name} ${version}` });
       const denied = await client.callTool({
         name: 'fuse_ui_action',
         arguments: {
@@ -192,7 +194,7 @@ describe('inline review authority', () => {
     ).toThrow(/verification/);
     expect(readFileSync(join(d.repo, 'checkout.ts'))).toEqual(before);
   });
-  it.each(['0.166.0-alpha.5.1', '0.167.0-alpha.3.2', '0.171.0-alpha.13.2'])(
+  it.each(['0.166.0-alpha.5.1', '0.167.0-alpha.3.2', '0.171.0-alpha.13.2', '0.173.0-alpha.4.1'])(
     'grants reviewed client %s private actions; generic calls still require a capability',
     async (version) => {
       const d = fixture(),
