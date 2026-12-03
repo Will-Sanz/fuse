@@ -1,0 +1,40 @@
+name: Verify Codex inline compatibility
+on:
+  push:
+    paths: ['.github/workflows/inline-compatibility.yml', 'scripts/host-probe/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-privacy:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      CODEX_VERSION: 0.173.0-alpha.4.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Install the published macOS arm64 Codex engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p "$RUNNER_TEMP/fuse-codex"
+          release="https://github.com/openai/codex/releases/download/rust-v$CODEX_VERSION"
+          curl -fsSL --retry 3 "$release/codex-package-aarch64-apple-darwin.tar.gz" -o "$RUNNER_TEMP/fuse-codex.tar.gz"
+          tar -xzf "$RUNNER_TEMP/fuse-codex.tar.gz" -C "$RUNNER_TEMP/fuse-codex"
+          executable=$(find "$RUNNER_TEMP/fuse-codex" -path '*/bin/codex' -print -quit)
+          test "$("$executable" --version)" = "codex-cli $CODEX_VERSION"
+          find "$RUNNER_TEMP/fuse-codex" -path '*/Contents/MacOS/codex' -exec shasum -a 256 {} \;
+          cat > "$RUNNER_TEMP/fuse-probe" <<'SH'
+          #!/bin/bash
+          exec "$FUSE_PROBE_BINARY" -c features.code_mode=true "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/fuse-probe"
+          echo "FUSE_PROBE_BINARY=$executable" >> "$GITHUB_ENV"
+          echo "FUSE_CODEX_BINARY=$RUNNER_TEMP/fuse-probe" >> "$GITHUB_ENV"
+      - run: node scripts/host-probe/projection.mjs
+      - run: node scripts/host-probe/appserver.mjs
