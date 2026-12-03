@@ -19,6 +19,8 @@ import {
 } from '../server/local';
 import { LocalStore } from '../server/local-store';
 import { createSemanticDemo, createDemo } from '../server/demo';
+import { changesText } from '../server/map-service';
+import { type MeetingPoint } from '../server/map';
 import type { Review } from '../shared/review';
 import { shellQuote } from '../shared/shell';
 
@@ -46,6 +48,8 @@ fuse merged ID --into REF [--repo PATH]
 fuse demo --dir NEW_DIRECTORY [--single] [--json]
 fuse demo --dir NEW_DIRECTORY --merge [--scenario checkout|shipping] [--json]
 fuse visualize ID [--regenerate] [--repo PATH] [--json]
+fuse map [--repo PATH] [--ref REF] [--focus PATH] [--a REF --b REF [--base REF]] [--svg FILE] [--full] [--json]
+fuse map-labels [--repo PATH] [--ref REF] [--file PATH] [--regenerate] [--json]
 fuse mcp [--repo PATH]
 fuse meeting [--scenario checkout|shipping] [--no-open] [--verify]
 
@@ -54,6 +58,42 @@ the current preview token. Checks run only after explicit configuration and appr
 Exit codes: 0 success/quiet, 1 invalid input, 2 review attention, 3 stale/dirty,
 4 configured checks failed. --json emits one versioned JSON object (watch: JSONL).
 `;
+/** Readable terminal summary of fuse map output. */
+export function describeMap(data: Record<string, unknown>) {
+  const d = data as {
+    counts?: Record<string, number>;
+    startHere?: { path: string; fanIn: number }[];
+    cycles?: string[][];
+    interactions?: { file: string; viaA: string[]; viaB: string[] }[];
+    functionInteractions?: { function: string; viaA: string[]; viaB: string[] }[];
+    meetingPoints?: MeetingPoint[];
+    changes?: Parameters<typeof changesText>[0];
+    explained?: Parameters<typeof changesText>[1];
+    changedA?: string[];
+    changedB?: string[];
+    file?: { path: string };
+    importedBy?: { from: string }[];
+    imports?: { to: string }[];
+    impact?: { dependents: number };
+  };
+  if (d.interactions) {
+    if (d.changes && d.explained) return changesText(d.changes, d.explained);
+    return 'No code reaches changes from both sides.';
+  }
+  if (d.file)
+    return [
+      d.file.path,
+      `  imports: ${d.imports?.map((e) => e.to).join(', ') || 'none'}`,
+      `  imported by: ${d.importedBy?.map((e) => e.from).join(', ') || 'none'}`,
+      `  a change here can reach ${d.impact?.dependents ?? 0} other files`,
+    ].join('\n');
+  return [
+    `${d.counts?.files ?? 0} files · ${d.counts?.imports ?? 0} imports · ${d.counts?.crossFileCalls ?? 0} cross-file calls`,
+    'Start here:',
+    ...(d.startHere ?? []).slice(0, 8).map((f) => `  ${f.path} (imported by ${f.fanIn})`),
+    ...(d.cycles?.length ? ['Import cycles:', ...d.cycles.map((c) => `  ${c.join(' <-> ')}`)] : []),
+  ].join('\n');
+}
 export function describe(review: Review) {
   const lines = [
     `Fuse · ${review.title}`,
@@ -147,6 +187,10 @@ export async function main(args = process.argv.slice(2)) {
       merge: { type: 'boolean' },
       scenario: { type: 'string' },
       regenerate: { type: 'boolean' },
+      ref: { type: 'string' },
+      focus: { type: 'string' },
+      svg: { type: 'string' },
+      full: { type: 'boolean' },
       'no-open': { type: 'boolean' },
     },
   });
@@ -328,6 +372,40 @@ export async function main(args = process.argv.slice(2)) {
       print(
         d,
         `Scripted Git fixture created at ${d.repo}\n${d.expectation || ''}\n${describe(d.review)}`,
+      );
+      return 0;
+    }
+    case 'map': {
+      const { mapView } = await import('../server/map-service');
+      const view = await mapView({
+        repo: selectedRepo,
+        ref: v.ref,
+        focus: v.focus,
+        base: v.base,
+        a: v.a,
+        b: v.b,
+        detail: v.full ? 'full' : 'summary',
+      });
+      if (v.svg) {
+        const { writeFileSync } = await import('node:fs');
+        writeFileSync(resolve(v.svg), view.svg);
+      }
+      print(view.data, describeMap(view.data as Record<string, unknown>));
+      return 0;
+    }
+    case 'map-labels': {
+      const { cachedMap } = await import('../server/map-service');
+      const { labelMap, sanitize } = await import('../server/map-labels');
+      const result = await labelMap(selectedRepo, cachedMap(selectedRepo, v.ref || 'HEAD'), {
+        paths: v.file ? [v.file] : undefined,
+        regenerate: v.regenerate,
+      });
+      print(
+        result,
+        Object.entries(result.labels)
+          .map(([path, l]) => `${path}\n  AI summary: ${sanitize(l.summary)}`)
+          .concat(result.dropped.map((d) => `dropped ${d.path}: ${d.reason}`))
+          .join('\n') || 'No labels.',
       );
       return 0;
     }
