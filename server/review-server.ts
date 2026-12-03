@@ -23,7 +23,14 @@ import { InputError } from './engine';
 import { commonDir } from './git';
 import { generateVisual } from './visual-ai';
 import { renderVisual, visualPng } from './visual-renderer';
-import { cachedMap, mapSummary, mapView, meetingFiles, reviewOverlay } from './map-service';
+import {
+  cachedMap,
+  explainLinks,
+  mapSummary,
+  mapView,
+  meetingFiles,
+  reviewOverlay,
+} from './map-service';
 import { renderMap } from './map-render';
 import { cachedLabels, labelMap } from './map-labels';
 
@@ -201,6 +208,7 @@ export function createReviewApp(options: { repo?: string; dataDir?: string } = {
     const { maps, ...overlay } = result;
     res.json({
       ...overlay,
+      explained: explainLinks(review.repository, result),
       summary: mapSummary(maps.base),
       labels: cachedLabels(review.repository, maps.base),
     });

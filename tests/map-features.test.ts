@@ -154,7 +154,7 @@ describe('map service and rendering', () => {
     expect(data.interactions.map((i) => i.file)).toEqual(['src/checkout/total.ts', 'src/app.ts']);
     expect(view.svg).toContain('where both changes meet');
     expect(describeMap(view.data as Record<string, unknown>)).toMatch(
-      /Where the changes meet:\n {2}total\(\) uses both A's discount\(\) and B's shipping\(\)\.\n {2}1 weaker link through/,
+      /Where they meet\n {2}total\(\) runs both A's discount\(\) and B's shipping\(\)\.\n[\s\S]*\+ +export function discount\(t: number\)[\s\S]*Meets in total\(\) in src\/checkout\/total\.ts\n\s+\d+ +> [^\n]*discount\(/,
     );
   });
 });
@@ -549,7 +549,7 @@ describe('function-level meetings', () => {
     expect(meet.links[0]).toMatchObject({
       kind: 'caller',
       at: 'src/total.ts#total',
-      says: "total() uses both A's discount() and B's shipping().",
+      says: "total() runs both A's discount() and B's shipping().",
     });
     expect(meet.note).toMatch(/not proof/);
   });

@@ -5,9 +5,12 @@ import { join } from 'node:path';
 import { InputError } from './engine';
 import { commit } from './git';
 import { LocalStore } from './local-store';
+import { EvidenceReader, pointEvidence, titleOf, type PointEvidence } from './map-evidence';
 import {
   MODULE,
   meetingPoints,
+  changedData,
+  type EndpointChange,
   topPoints,
   type MeetingPoint,
   MAP_VERSION,
@@ -16,6 +19,7 @@ import {
   diffMaps,
   impactCone,
   possibleInteractions,
+  endpoints,
   type RepoMap,
 } from './map';
 import type { Review } from '../shared/review';
@@ -161,6 +165,13 @@ export function mapSummary(map: RepoMap, limit = 12) {
     folderEdges: graph.edges,
     // Each list is capped; counts say how many exist. detail: 'full' returns everything.
     entryPoints: map.entryPoints.slice(0, 20),
+    // What the app serves, and the function that answers each request.
+    endpoints: endpoints(map)
+      .slice(0, 40)
+      .map((e) => ({
+        name: e.name,
+        handler: (!e.inline && e.handlers.at(-1)) || `${e.file}#${MODULE}`,
+      })),
     cycles: map.cycles.slice(0, 10),
     externals: map.externals.map((e) => e.name).slice(0, 40),
     hiddenUnicode: map.files
@@ -171,6 +182,7 @@ export function mapSummary(map: RepoMap, limit = 12) {
     skipped: map.skipped.slice(0, 20),
     totals: {
       entryPoints: map.entryPoints.length,
+      endpoints: endpoints(map).length,
       cycles: map.cycles.length,
       externals: map.externals.length,
       hiddenUnicode: map.files.filter((f) => f.hiddenUnicode).length,
@@ -205,9 +217,32 @@ export function mapFocus(map: RepoMap, path: string) {
         .slice(0, 20),
     },
     inCycle: map.cycles.find((c) => c.includes(path)) ?? null,
+    endpoints: endpointsRunning(map, path),
   };
 }
 
+/** Endpoints whose requests run code in this file, through their handlers' calls. */
+export function endpointsRunning(map: RepoMap, path: string) {
+  const next = new Map<string, string[]>();
+  for (const c of map.calls) next.set(c.from, [...(next.get(c.from) ?? []), c.to]);
+  const out: string[] = [];
+  for (const e of endpoints(map)) {
+    if (e.file === path) {
+      out.push(e.name);
+      continue;
+    }
+    const seen = new Set(e.handlers);
+    const queue = [...e.handlers];
+    for (let i = 0; i < queue.length && seen.size < 2000; i++) {
+      if (fileOf(queue[i]) === path) {
+        out.push(e.name);
+        break;
+      }
+      for (const n of next.get(queue[i]) ?? []) if (!seen.has(n)) (seen.add(n), queue.push(n));
+    }
+  }
+  return { names: out.slice(0, 12), total: out.length };
+}
 const fileOfPoint = (id: string) => (id.includes('#') ? id.slice(0, id.lastIndexOf('#')) : null);
 /** Files to outline as the meeting point: those of the strongest links, else the nearest files. */
 export function meetingFiles(overlay: {
@@ -236,6 +271,11 @@ export function branchOverlay(repo: string, base: string, a: string, b: string) 
     ...found,
     /** Every link between the two sides, strongest first. */
     meetingPoints: meetingPoints(found),
+    /** What each side changes, in terms a reader of the app knows: endpoints, functions, data. */
+    changes: {
+      a: sideChanges(maps.base, maps.a, found.changedFunctionsA, found.endpointsA),
+      b: sideChanges(maps.base, maps.b, found.changedFunctionsB, found.endpointsB),
+    },
     diffA: summarizeDiff(diffMaps(maps.base, maps.a)),
     diffB: summarizeDiff(diffMaps(maps.base, maps.b)),
     note: 'A possible interaction means a file depends on something each side changed. It is a review candidate with import paths as evidence, not proof of a behavioral conflict.',
@@ -316,6 +356,7 @@ export async function mapView(request: MapRequest) {
       : (await import('./git')).git(store.repo, ['merge-base', a, b]);
     const overlay = branchOverlay(store.repo, base, a, b);
     const { maps, ...rest } = overlay;
+    const explained = explainLinks(store.repo, overlay);
     const svg = renderMap(maps.base, {
       a: overlay.changedA,
       b: overlay.changedB,
@@ -323,7 +364,10 @@ export async function mapView(request: MapRequest) {
       labels: { meet: 'where both changes meet' },
     });
     return {
-      data: request.detail === 'full' ? overlay : { ...rest, summary: mapSummary(maps.base) },
+      data:
+        request.detail === 'full'
+          ? { ...overlay, explained }
+          : { ...rest, explained, summary: mapSummary(maps.base) },
       svg,
     };
   }
@@ -356,48 +400,285 @@ export async function mapView(request: MapRequest) {
   };
 }
 
-const fnName = (id: string) => {
-  const name = id.slice(id.lastIndexOf('#') + 1);
-  return name === MODULE ? `top-level code in ${fileOfPoint(id)}` : `${name}()`;
-};
+const LIST = 8;
+/** A side's change as someone using or reading the app would describe it. */
+export function sideChanges(
+  base: RepoMap,
+  head: RepoMap,
+  changed: string[],
+  endpointChanges: EndpointChange[],
+) {
+  const has = (map: RepoMap, id: string) => {
+    const at = id.lastIndexOf('#');
+    return !!map.files.find((f) => f.path === id.slice(0, at))?.functionHashes?.[id.slice(at + 1)];
+  };
+  const by = (status: EndpointChange['status']) =>
+    endpointChanges.filter((e) => e.status === status).map((e) => e.endpoint);
+  // Top-level code counts too: a changed constant or route registration is a change.
+  const fns = [...changed].sort(
+    (x, y) => Number(x.endsWith(`#${MODULE}`)) - Number(y.endsWith(`#${MODULE}`)),
+  );
+  const nameCount = new Map<string, number>();
+  for (const id of fns) {
+    const n = id.slice(id.lastIndexOf('#') + 1);
+    nameCount.set(n, (nameCount.get(n) ?? 0) + 1);
+  }
+  // Two edited handler() functions in different files need their files to be told apart.
+  const title = (id: string) => {
+    const at = id.lastIndexOf('#');
+    const t = titleOf(id, head);
+    return (nameCount.get(id.slice(at + 1)) ?? 0) > 1 && !id.endsWith(`#${MODULE}`)
+      ? `${t} in ${id.slice(0, at)}`
+      : t;
+  };
+  // Shared code first: a change to something many functions use reaches further.
+  const users = new Map<string, number>();
+  const tests = new Set(head.files.filter((f) => f.test).map((f) => f.path));
+  for (const c of new Set(
+    [...base.calls, ...head.calls]
+      // Registration in a route or index file doesn't make a function shared code.
+      .filter(
+        (c) =>
+          !tests.has(c.from.slice(0, c.from.lastIndexOf('#'))) && !c.from.endsWith(`#${MODULE}`),
+      )
+      .map((c) => `${c.from}\0${c.to}`),
+  )) {
+    const to = c.split('\0')[1];
+    users.set(to, (users.get(to) ?? 0) + 1);
+  }
+  const pick = (ids: string[]) => ({
+    names: [...ids]
+      .sort(
+        (x, y) =>
+          Number(x.endsWith(`#${MODULE}`)) - Number(y.endsWith(`#${MODULE}`)) ||
+          (users.get(y) ?? 0) - (users.get(x) ?? 0) ||
+          (x < y ? -1 : 1),
+      )
+      .slice(0, LIST)
+      .map((id) => ({ id, title: title(id) })),
+    total: ids.length,
+  });
+  const dataOf = (id: string) => {
+    const at = id.lastIndexOf('#');
+    const file = (head.files.find((f) => f.path === id.slice(0, at)) ??
+      base.files.find((f) => f.path === id.slice(0, at)))!;
+    return file?.functionData?.[id.slice(at + 1)] ?? [];
+  };
+  const touched = [...new Set(changed.flatMap(dataOf))].sort();
+  const before = new Set(base.externals.map((e) => e.name));
+  return {
+    endpoints: {
+      added: by('added').slice(0, LIST),
+      addedTotal: by('added').length,
+      removed: by('removed').slice(0, LIST),
+      removedTotal: by('removed').length,
+      edited: by('edited').slice(0, LIST),
+      editedTotal: by('edited').length,
+      affected: by('affected').slice(0, LIST),
+      affectedTotal: by('affected').length,
+    },
+    functions: {
+      added: pick(fns.filter((id) => !has(base, id))),
+      removed: pick(fns.filter((id) => !has(head, id))),
+      edited: pick(fns.filter((id) => has(base, id) && has(head, id))),
+    },
+    /** Database models whose schema this side changes. */
+    schema: changedData(base, head).map((k) => k.slice(3)),
+    /** Tables and env vars that the changed code reads or writes. */
+    data: touched,
+    /** Packages first imported on this side. */
+    packages: head.externals
+      .map((e) => e.name)
+      .filter((n) => !before.has(n))
+      .slice(0, LIST),
+  };
+}
+export type SideChanges = ReturnType<typeof sideChanges>;
+
 const dataName = (key: string) =>
   key.startsWith('db:') ? `the ${key.slice(3)} table` : `the ${key.slice(4)} environment variable`;
 /** One plain sentence per link, for people and agents. */
-export function describePoint(p: MeetingPoint) {
-  const side = (id: string) => (id.startsWith('db:') ? `the ${id.slice(3)} schema` : fnName(id));
+export function describePoint(p: MeetingPoint, maps?: { a?: RepoMap; b?: RepoMap }) {
+  const a = titleOf(p.a, maps?.a),
+    b = titleOf(p.b, maps?.b),
+    at = titleOf(p.at, maps?.a ?? maps?.b);
   switch (p.kind) {
     case 'direct':
-      return p.viaA?.length === 1
-        ? `A changed ${fnName(p.a)}, which B's ${fnName(p.b)} uses through ${fnName(p.at)}.`
-        : `B changed ${fnName(p.b)}, which A's ${fnName(p.a)} uses through ${fnName(p.at)}.`;
+      if (p.viaA?.length === 1 && p.viaB?.length === 1) return `Both sides changed ${at}.`;
+      if (p.viaA?.length === 1)
+        return p.viaB?.length === 2
+          ? `A's ${a} calls ${b}, which B changed.`
+          : `A's ${a} uses ${b}, which B changed, through ${titleOf(p.viaB![1], maps?.b)}.`;
+      return p.viaA?.length === 2
+        ? `B's ${b} calls ${a}, which A changed.`
+        : `B's ${b} uses ${a}, which A changed, through ${titleOf(p.viaA![1], maps?.a)}.`;
     case 'data':
-      return `A's ${side(p.a)} and B's ${side(p.b)} both use ${dataName(p.at)}.`;
+      return p.a.startsWith('db:') || p.b.startsWith('db:')
+        ? `${p.a.startsWith('db:') ? `A changes ${a}` : `A's ${a} uses ${dataName(p.at)}`}, and ${p.b.startsWith('db:') ? `B changes ${b}` : `B's ${b} uses ${dataName(p.at)}`}.`
+        : `A's ${a} and B's ${b} both use ${dataName(p.at)}.`;
     case 'caller':
-    case 'module':
-      return `${fnName(p.at)} uses both A's ${fnName(p.a)} and B's ${fnName(p.b)}.`;
+      return `${at} runs both A's ${a} and B's ${b}.`;
+    case 'endpoint': {
+      const part = (side: 'A' | 'B', id: string, title: string) =>
+        id.endsWith(`#${MODULE}`) ? `the route ${side} changed` : `${side}'s ${title}`;
+      return `A request to ${p.at} runs both ${part('A', p.a, a)} and ${part('B', p.b, b)}.`;
+    }
     case 'helper':
-      return `A's ${fnName(p.a)} and B's ${fnName(p.b)} both use ${fnName(p.at)}.`;
+      return `A's ${a} and B's ${b} both use ${at}.`;
+    case 'module': {
+      const weak = 'Files like this register almost everything, so it is a weak link.';
+      if (p.b === p.at) return `B changed ${at}, which also registers A's ${a}. ${weak}`;
+      if (p.a === p.at) return `A changed ${at}, which also registers B's ${b}. ${weak}`;
+      return `${at[0].toUpperCase()}${at.slice(1)} registers both A's ${a} and B's ${b}. ${weak}`;
+    }
   }
 }
 
+const EVIDENCE_FOR = 3;
 /**
- * A short, bounded answer to "where do these two changes meet?" for agents: the strongest links
- * first, each with one plain sentence. Never throws; a review it can't map says why.
+ * The links worth reading, strongest first, each with a sentence and, for the first few, the
+ * exact lines on each side. When the only link is a router or index file, that link is shown,
+ * labeled as the weakest kind.
+ */
+export function explainLinks(
+  repo: string,
+  overlay: Pick<
+    ReturnType<typeof branchOverlay>,
+    'maps' | 'meetingPoints' | 'endpointsA' | 'endpointsB'
+  >,
+  limit = 5,
+) {
+  const strong = overlay.meetingPoints.filter((p) => p.kind !== 'module');
+  const shown = (strong.length ? strong : overlay.meetingPoints).slice(0, limit);
+  const reader = new EvidenceReader(repo);
+  // Quote each pair of changes once: a second caller of the same two changes adds a sentence,
+  // not the same lines again.
+  const quoted = new Set<string>();
+  const quote = shown.map((p) => {
+    const key = `${p.a}\0${p.b}`;
+    if (quoted.size >= EVIDENCE_FOR || quoted.has(key)) return false;
+    quoted.add(key);
+    return true;
+  });
+  return {
+    links: shown.map((p, i) => ({
+      ...p,
+      says: describePoint(p, overlay.maps),
+      ...(quote[i]
+        ? {
+            evidence: pointEvidence(reader, overlay.maps, p, {
+              a: overlay.endpointsA,
+              b: overlay.endpointsB,
+            }) as PointEvidence,
+          }
+        : {}),
+    })),
+    otherLinks: Math.max(0, (strong.length ? strong : overlay.meetingPoints).length - shown.length),
+    routerOnly: !strong.length && overlay.meetingPoints.length > 0,
+  };
+}
+
+/**
+ * A short, bounded answer to "what does each side change and where do they meet?" for agents
+ * and the review page. Never throws; a review it can't map says why.
  */
 export function whereChangesMeet(review: Review) {
   try {
     const overlay = reviewOverlay(review);
     if ('unavailable' in overlay) return { unavailable: overlay.unavailable };
-    const points = overlay.meetingPoints.filter((p) => p.kind !== 'module');
     return {
-      // Strongest first: direct use, shared data, a common caller, a shared helper.
-      links: points.slice(0, 5).map((p) => ({ ...p, says: describePoint(p) })),
-      otherLinks: Math.max(0, points.length - 5),
-      routerOnly: points.length === 0 && overlay.meetingPoints.length > 0,
+      changes: overlay.changes,
+      ...explainLinks(review.repository, overlay),
       files: overlay.interactions.length ? firstMeetings(overlay.interactions).slice(0, 5) : [],
-      note: 'Static links at the reviewed commits: where to look, not proof of a conflict. On a 42-case benchmark these links found every conflict but also linked most compatible changes, so use them as evidence for the check, not as its verdict.',
+      note: 'Static links at the reviewed commits: where to look, not proof of a conflict. Evidence lines are quoted from the commits and redacted. On a 42-case benchmark these links found every conflict but also linked most compatible changes, so use them as evidence for the check, not as its verdict.',
     };
   } catch (error) {
     return { unavailable: `The repository map couldn’t be built: ${(error as Error).message}` };
   }
+}
+
+const MARK = { added: '+ ', removed: '- ', uses: ' >', context: '  ' } as const;
+const markOf = (l: { mark: keyof typeof MARK; uses?: true }) => (l.uses ? '+>' : MARK[l.mark]);
+const listOf = (items: string[], total = items.length) =>
+  items.join(', ') + (total > items.length ? ` and ${total - items.length} more` : '');
+/** Plain-text version of the change summary and links, for terminals and agents. */
+export function changesText(
+  changes: { a: SideChanges; b: SideChanges },
+  explained: ReturnType<typeof explainLinks>,
+) {
+  const lines: string[] = [];
+  for (const side of ['a', 'b'] as const) {
+    const c = changes[side];
+    lines.push(`What ${side.toUpperCase()} changes`);
+    const e = c.endpoints;
+    const endpointParts = [
+      e.added.length && `adds ${listOf(e.added, e.addedTotal)}`,
+      e.removed.length && `removes ${listOf(e.removed, e.removedTotal)}`,
+      e.edited.length && `edits the route for ${listOf(e.edited, e.editedTotal)}`,
+      e.affectedTotal &&
+        `changes what ${listOf(e.affected, e.affectedTotal)} do${e.affectedTotal === 1 ? 'es' : ''}`,
+    ].filter(Boolean);
+    if (endpointParts.length) lines.push(`  Endpoints: ${endpointParts.join('; ')}`);
+    const f = c.functions;
+    const fnParts = (
+      [
+        ['adds', f.added],
+        ['edits', f.edited],
+        ['removes', f.removed],
+      ] as const
+    )
+      .filter(([, x]) => x.total)
+      .map(
+        ([verb, x]) =>
+          `${verb} ${listOf(
+            x.names.map((n) => n.title),
+            x.total,
+          )}`,
+      );
+    if (fnParts.length) lines.push(`  Code: ${fnParts.join('; ')}`);
+    if (c.schema.length) lines.push(`  Database schema: ${c.schema.join(', ')}`);
+    if (c.data.length)
+      lines.push(
+        `  Uses: ${c.data.map((k) => (k.startsWith('db:') ? `${k.slice(3)} table` : k.slice(4))).join(', ')}`,
+      );
+    if (c.packages.length) lines.push(`  New packages: ${c.packages.join(', ')}`);
+    if (lines.at(-1) === `What ${side.toUpperCase()} changes`)
+      lines.push('  No code the map reads.');
+    lines.push('');
+  }
+  if (!explained.links.length) {
+    lines.push('No code reaches changes from both sides.');
+    return lines.join('\n');
+  }
+  lines.push(explained.routerOnly ? 'Where they meet (weak link only)' : 'Where they meet');
+  for (const link of explained.links) {
+    lines.push(`  ${link.says}`);
+    if (!link.evidence) continue;
+    for (const side of ['a', 'b'] as const) {
+      const ev = link.evidence[side];
+      const endpoints = side === 'a' ? link.evidence.endpointsA : link.evidence.endpointsB;
+      const where = [ev.added ? 'new' : '', ...endpoints].filter(Boolean).join('; ');
+      lines.push(`    ${side.toUpperCase()}  ${ev.file ?? ev.title}${where ? `  (${where})` : ''}`);
+      if (ev.withheld) lines.push(`       withheld: ${ev.withheld}`);
+      for (const l of ev.lines)
+        lines.push(`      ${String(l.n).padStart(4)} ${markOf(l)} ${l.text.trimEnd()}`);
+      if (ev.more)
+        lines.push(`             ${ev.more} more changed line${ev.more === 1 ? '' : 's'}`);
+    }
+    const at = link.evidence.at;
+    if (at?.lines.length) {
+      lines.push(`    Meets in ${at.title}${at.file ? ` in ${at.file}` : ''}`);
+      for (const l of at.lines)
+        lines.push(`      ${String(l.n).padStart(4)} ${markOf(l)} ${l.text.trimEnd()}`);
+    }
+  }
+  if (explained.otherLinks)
+    lines.push(
+      `  ${explained.otherLinks} weaker link${explained.otherLinks === 1 ? '' : 's'} not shown.`,
+    );
+  lines.push(
+    '',
+    '+ added  - removed  > uses the shared code or data (+> both). Quoted from each commit. Static links: where to look, not proof of a conflict.',
+  );
+  return lines.join('\n');
 }

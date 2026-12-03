@@ -14,7 +14,7 @@ import { commit, git, root } from './git';
  * always produces the same map. AI labels, if any, are layered on later and never add edges.
  */
 
-export const MAP_VERSION = 3;
+export const MAP_VERSION = 5;
 export const mapLimits = {
   files: 2000,
   fileBytes: 100_000,
@@ -54,6 +54,28 @@ export interface CallEdge {
   to: string; // path#function
   crossFile: boolean;
 }
+export interface Route {
+  method: string;
+  /** The path as written where the route is registered, before any mount prefix. */
+  path: string;
+  file: string;
+  line: number;
+  /** The router or app it is registered on, as `path#name`. */
+  router: string;
+  /** Functions the route runs, in order (middleware, then the handler), as `path#name`. */
+  handlers: string[];
+  /** The handler is written inline; its body's calls are in handlers. */
+  inline?: true;
+  /** Hash of the registration's source, to tell when a side edits the route itself. */
+  hash: string;
+}
+export interface Mount {
+  file: string;
+  prefix: string;
+  /** The router mounting (`path#name`) and the router mounted. */
+  router: string;
+  target: string;
+}
 export interface FileMetrics {
   fanIn: number;
   fanOut: number;
@@ -69,6 +91,10 @@ export interface RepoMap {
   /** Imports of tracked files the map does not analyze (styles, assets, JS without allowJs). */
   notAnalyzed: { from: string; specifier: string; target: string }[];
   calls: CallEdge[];
+  /** HTTP routes registered in code, as written in their own file (prefixes come from mounts). */
+  routes: Route[];
+  /** `x.use('/prefix', router)` where the router comes from another file. */
+  mounts: Mount[];
   /** Hash of each data model declared outside TypeScript (Prisma schema), as `db:<model>`. */
   dataModels: Record<string, string>;
   /** Models each model relates to, so a schema change reaches queries on related models. */
@@ -420,6 +446,167 @@ function declarationName(node: Node): string | undefined {
   return undefined;
 }
 
+const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'options', 'head']);
+
+/**
+ * Express-style routes: `x.get('/path', ...handlers)` and mounts `x.use('/prefix', router)`.
+ * A call only counts as a route when it also passes a function, so `map.get('key')` is ignored.
+ */
+/** Values that are routers or apps: `Router()`, `express()`, `express.Router()`, `fastify()`… */
+const ROUTER_FACTORY = /(^|\.)(Router|express|fastify|Hono|Koa|createRouter|Elysia)$/;
+/** Paths are printable ASCII without spaces, short, and free of secret-shaped text. */
+const ROUTE_PATH = /^\/[\x21-\x7E]{0,199}$/;
+const safePath = (path: string) => ROUTE_PATH.test(path) && !looksSecret(path);
+
+function findRoutes(sources: Map<string, SourceFile>, known: Set<string>) {
+  const functionsOf = new Map<string, string[]>();
+  const fns = (path: string) => {
+    if (!functionsOf.has(path)) functionsOf.set(path, topLevelFunctions(sources.get(path)!));
+    return functionsOf.get(path)!;
+  };
+  const symbolOf = (expr: Node) => {
+    const name = Node.isPropertyAccessExpression(expr) ? expr.getNameNode() : expr;
+    let symbol = name.getSymbol();
+    if (symbol?.isAlias()) symbol = symbol.getAliasedSymbol() ?? symbol;
+    return symbol;
+  };
+  const functionAt = (expr: Node) => {
+    const declaration = symbolOf(expr)
+      ?.getDeclarations()
+      .find((d) => declarationName(d));
+    const path = declaration ? rel(declaration.getSourceFile().getFilePath()) : null;
+    const name = declaration && declarationName(declaration);
+    return path && name && known.has(path) && fns(path).includes(name) ? `${path}#${name}` : null;
+  };
+  /** `file#name` of the router or app a value is, or null if it isn't one we can see created. */
+  const routerAt = (expr: Node) => {
+    for (const d of symbolOf(expr)?.getDeclarations() ?? []) {
+      if (!Node.isVariableDeclaration(d)) continue;
+      let init = d.getInitializer();
+      while (init && (Node.isAsExpression(init) || Node.isParenthesizedExpression(init)))
+        init = init.getExpression();
+      if (
+        init &&
+        (Node.isCallExpression(init) || Node.isNewExpression(init)) &&
+        ROUTER_FACTORY.test(init.getExpression().getText())
+      ) {
+        const path = rel(d.getSourceFile().getFilePath());
+        if (path && known.has(path)) return `${path}#${d.getName()}`;
+      }
+    }
+    return null;
+  };
+  const routes: Route[] = [];
+  const mounts: Mount[] = [];
+  for (const [file, sf] of sources) {
+    if (isTest(file)) continue;
+    for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      const callee = call.getExpression();
+      if (!Node.isPropertyAccessExpression(callee) || !Node.isIdentifier(callee.getExpression()))
+        continue;
+      const method = callee.getName();
+      if (method !== 'use' && !HTTP_METHODS.has(method)) continue;
+      const [first, ...rest] = call.getArguments();
+      if (
+        !first ||
+        !(Node.isStringLiteral(first) || Node.isNoSubstitutionTemplateLiteral(first)) ||
+        !rest.length
+      )
+        continue;
+      const path = first.getLiteralValue();
+      if (!safePath(path)) continue;
+      const router = routerAt(callee.getExpression());
+      if (!router) continue;
+      if (method === 'use') {
+        for (const arg of rest) {
+          const target = routerAt(arg);
+          if (target && target !== router) mounts.push({ file, prefix: path, router, target });
+        }
+        continue;
+      }
+      const isInline = (a: Node) => Node.isArrowFunction(a) || Node.isFunctionExpression(a);
+      if (!rest.some((a) => isInline(a) || functionAt(a))) continue;
+      // An inline handler runs the functions its body uses, not the rest of the file.
+      const handlers = rest.flatMap((a) =>
+        isInline(a)
+          ? a
+              .getDescendantsOfKind(SyntaxKind.Identifier)
+              .map(functionAt)
+              .filter((h): h is string => !!h)
+          : [functionAt(a)].filter((h): h is string => !!h),
+      );
+      routes.push({
+        method: method.toUpperCase(),
+        path,
+        file,
+        line: call.getStartLineNumber(),
+        router,
+        handlers: [...new Set(handlers)],
+        ...(rest.some(isInline) ? { inline: true as const } : {}),
+        hash: createHash('sha256').update(call.getText()).digest('hex').slice(0, 16),
+      });
+    }
+  }
+  const order = (x: { file: string }, y: { file: string }) => byString(x.file, y.file);
+  return {
+    routes: routes.sort((x, y) => order(x, y) || x.line - y.line),
+    mounts: mounts.sort((x, y) => order(x, y) || byString(x.prefix, y.prefix)),
+  };
+}
+
+export interface Endpoint {
+  /** `GET /api/tags/:tag`: method and the full path including mount prefixes. */
+  name: string;
+  method: string;
+  path: string;
+  file: string;
+  line: number;
+  handlers: string[];
+  inline?: true;
+  hash: string;
+}
+const joinPath = (prefix: string, path: string) =>
+  `/${[prefix, path].join('/').split('/').filter(Boolean).join('/')}`;
+/** At most this many endpoints are read from one revision, and prefixes per router. */
+export const ENDPOINT_LIMIT = 2000;
+const PREFIX_LIMIT = 20;
+/** Routes with their full paths, following mounts through each router, cycle-safe and bounded. */
+export function endpoints(map: RepoMap): Endpoint[] {
+  const mountsInto = new Map<string, Mount[]>();
+  for (const m of map.mounts ?? [])
+    mountsInto.set(m.target, [...(mountsInto.get(m.target) ?? []), m]);
+  const memo = new Map<string, string[]>();
+  const prefixes = (router: string, visiting: Set<string>): string[] => {
+    if (memo.has(router)) return memo.get(router)!;
+    const into = (mountsInto.get(router) ?? []).filter((m) => !visiting.has(m.router));
+    if (!into.length) return [''];
+    visiting.add(router);
+    const found = new Set<string>();
+    for (const m of into)
+      for (const p of prefixes(m.router, visiting)) {
+        if (found.size >= PREFIX_LIMIT) break;
+        found.add(joinPath(p, m.prefix));
+      }
+    visiting.delete(router);
+    const list = [...found].sort(byString);
+    memo.set(router, list);
+    return list;
+  };
+  const out = new Map<string, Endpoint>();
+  for (const r of map.routes ?? []) {
+    for (const prefix of prefixes(r.router ?? r.file, new Set())) {
+      if (out.size >= ENDPOINT_LIMIT) break;
+      const path = joinPath(prefix, r.path);
+      const name = `${r.method} ${path}`;
+      const seen = out.get(name);
+      // The same method and path registered twice: the request can reach either, so keep both.
+      if (seen) seen.handlers = [...new Set([...seen.handlers, ...r.handlers])];
+      else out.set(name, { ...r, name, path, handlers: [...r.handlers] });
+    }
+  }
+  return [...out.values()].sort((x, y) => byString(x.path, y.path) || byString(x.method, y.method));
+}
+
 export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
   const started = Date.now();
   const top = root(repo);
@@ -716,6 +903,8 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
       }
     }
 
+  const { routes, mounts } = findRoutes(sources, known);
+
   const edgeList: MapEdge[] = [...edges]
     .map(([key, kinds]) => {
       const [from, to] = key.split('\0');
@@ -770,6 +959,8 @@ export function buildMap(repo: string, ref = 'HEAD'): RepoMap {
     dataModels,
     dataRelations,
     calls: [...calls.values()].sort((a, b) => byString(a.from, b.from) || byString(a.to, b.to)),
+    routes,
+    mounts,
     folders: [...folders]
       .map(([path, fs]) => ({ path, files: fs }))
       .sort((a, b) => byString(a.path, b.path)),
@@ -1023,6 +1214,159 @@ function sharedLinks(
   return links.sort((x, y) => byString(x.kind + x.via, y.kind + y.via));
 }
 
+export interface EndpointChange {
+  /** `GET /api/tags/:tag` */
+  endpoint: string;
+  /** added or removed by this side, its registration edited, or behavior it runs changed. */
+  status: 'added' | 'removed' | 'edited' | 'affected';
+  file: string;
+  line: number;
+  /** For affected endpoints: the call path from its handler to the changed function. */
+  via?: string[];
+  /** Every function this side changed that the endpoint runs. */
+  runs?: string[];
+}
+/**
+ * The endpoints a side adds, removes or edits, and the existing ones whose handlers reach code
+ * it changed. This is how a change shows up to someone using the app.
+ */
+export function endpointChanges(
+  base: RepoMap,
+  head: RepoMap,
+  cone: Map<string, string[]>,
+): EndpointChange[] {
+  // Changed functions an endpoint runs: forward over calls from its handlers.
+  const changed = new Set(
+    [...cone]
+      .filter(([id, path]) => path.length === 1 && !id.endsWith(`#${MODULE}`))
+      .map(([id]) => id),
+  );
+  const calls = new Map<string, string[]>();
+  for (const c of [...base.calls, ...head.calls])
+    calls.set(c.from, [...(calls.get(c.from) ?? []), c.to]);
+  const reaching = (start: string[]) => {
+    const seen = new Set(start);
+    const queue = [...start];
+    for (let i = 0; i < queue.length && seen.size < 5000; i++)
+      for (const next of calls.get(queue[i]) ?? [])
+        if (!seen.has(next)) (seen.add(next), queue.push(next));
+    return [...seen]
+      .filter((id) => changed.has(id))
+      .sort(byString)
+      .slice(0, 20);
+  };
+  const before = new Map(endpoints(base).map((e) => [e.name, e]));
+  const after = new Map(endpoints(head).map((e) => [e.name, e]));
+  const out: EndpointChange[] = [];
+  for (const [name, e] of after) {
+    const old = before.get(name);
+    // An inline handler is owned by its file's top-level code; editing other top-level code
+    // there is not a change to what this endpoint does, unless that code calls changed code.
+    const reach = e.handlers
+      .map((h) => cone.get(h))
+      .find((path) => path && !(path.length === 1 && path[0].endsWith(`#${MODULE}`)));
+    const runs = reaching(e.handlers);
+    const status = !old ? 'added' : old.hash !== e.hash ? 'edited' : reach ? 'affected' : null;
+    if (status)
+      out.push({
+        endpoint: name,
+        status,
+        file: e.file,
+        line: e.line,
+        ...(reach ? { via: reach } : {}),
+        ...(runs.length ? { runs } : {}),
+      });
+  }
+  for (const [name, e] of before)
+    if (!after.has(name))
+      out.push({ endpoint: name, status: 'removed', file: e.file, line: e.line });
+  const rank = { added: 0, removed: 1, edited: 2, affected: 3 };
+  return out.sort(
+    (x, y) =>
+      rank[x.status] - rank[y.status] ||
+      (x.via?.length ?? 0) - (y.via?.length ?? 0) ||
+      byString(x.endpoint, y.endpoint),
+  );
+}
+
+/** Call paths from an endpoint's handlers to everything it runs, nearest first. */
+function runPaths(handlers: string[], next: Map<string, string[]>) {
+  const path = new Map<string, string[]>();
+  const queue = [...handlers];
+  for (const h of handlers) path.set(h, [h]);
+  for (let i = 0; i < queue.length && path.size < 5000; i++)
+    for (const n of [...(next.get(queue[i]) ?? [])].sort(byString))
+      if (!path.has(n)) (path.set(n, [...path.get(queue[i])!, n]), queue.push(n));
+  return path;
+}
+export interface SharedEndpoint {
+  endpoint: string;
+  /** The nearest changed function on each side that a request to it runs, with the call path. */
+  viaA: string[];
+  viaB: string[];
+}
+/**
+ * Endpoints whose requests would run code changed on both sides once merged, including an
+ * endpoint one side adds that runs code the other side changed.
+ */
+function sharedEndpoints(
+  a: RepoMap,
+  b: RepoMap,
+  calls: CallEdge[],
+  fnA: string[],
+  fnB: string[],
+  routesA: EndpointChange[],
+  routesB: EndpointChange[],
+): SharedEndpoint[] {
+  const next = new Map<string, string[]>();
+  for (const c of calls) next.set(c.from, [...(next.get(c.from) ?? []), c.to]);
+  const all = new Map<string, Endpoint>();
+  for (const e of [...endpoints(a), ...endpoints(b)]) {
+    const seen = all.get(e.name);
+    all.set(
+      e.name,
+      seen ? { ...seen, handlers: [...new Set([...seen.handlers, ...e.handlers])] } : e,
+    );
+  }
+  const out: SharedEndpoint[] = [];
+  const real = (fns: string[]) => new Set(fns.filter((f) => !f.endsWith(`#${MODULE}`)));
+  const setA = real(fnA),
+    setB = real(fnB);
+  for (const e of all.values()) {
+    const paths = runPaths(e.handlers, next);
+    const first = (set: Set<string>) =>
+      [...paths].filter(([id]) => set.has(id)).sort(([, x], [, y]) => x.length - y.length)[0]?.[1];
+    // A side that adds or edits the route itself changed what this endpoint runs.
+    const route = (changes: EndpointChange[]) => {
+      const c = changes.find(
+        (x) => x.endpoint === e.name && (x.status === 'added' || x.status === 'edited'),
+      );
+      return c ? [`${c.file}#${MODULE}`] : undefined;
+    };
+    const viaA = first(setA) ?? route(routesA),
+      viaB = first(setB) ?? route(routesB);
+    if (viaA && viaB) out.push({ endpoint: e.name, viaA, viaB });
+  }
+  return out.sort(
+    (x, y) =>
+      x.viaA.length + x.viaB.length - (y.viaA.length + y.viaB.length) ||
+      byString(x.endpoint, y.endpoint),
+  );
+}
+
+function registries(maps: RepoMap[]) {
+  const out = new Set<string>();
+  for (const m of maps) {
+    for (const r of m.routes ?? []) out.add(r.file);
+    for (const x of m.mounts ?? []) out.add(x.file);
+    for (const e of m.edges) if (e.kinds.includes('reexport')) out.add(e.from);
+    for (const f of m.files)
+      if (/(^|\/)(index\.[cm]?[jt]sx?$|routes?([./]|$)|routers?([./]|$))/i.test(f.path))
+        out.add(f.path);
+  }
+  return [...out].sort(byString);
+}
+
 export function possibleInteractions(base: RepoMap, a: RepoMap, b: RepoMap) {
   const changedA = changedFiles(base, a),
     changedB = changedFiles(base, b);
@@ -1051,6 +1395,8 @@ export function possibleInteractions(base: RepoMap, a: RepoMap, b: RepoMap) {
         x.viaA.length + x.viaB.length - (y.viaA.length + y.viaB.length) ||
         byString(x.function, y.function),
     );
+  const endpointsA = endpointChanges(base, a, callConeA),
+    endpointsB = endpointChanges(base, b, callConeB);
   const union = [...base.edges, ...a.edges, ...b.edges];
   const coneA = coneOver(union, changedA),
     coneB = coneOver(union, changedB);
@@ -1062,6 +1408,11 @@ export function possibleInteractions(base: RepoMap, a: RepoMap, b: RepoMap) {
     changedFunctionsB: fnB,
     functionInteractions,
     sharedLinks: sharedLinks(base, a, b, fnA, fnB, calls),
+    endpointsA,
+    endpointsB,
+    sharedEndpoints: sharedEndpoints(a, b, calls, fnA, fnB, endpointsA, endpointsB),
+    /** Files that mostly register or re-export other code: routers, apps and index files. */
+    registries: registries([base, a, b]),
     interactions: [...coneA.keys()]
       .filter((p) => coneB.has(p) && exists.has(p))
       .map((file) => ({ file, viaA: coneA.get(file)!, viaB: coneB.get(file)! }))
@@ -1085,8 +1436,8 @@ export function mapBranches(repo: string, base: string, a: string, b: string) {
 }
 
 export interface MeetingPoint {
-  kind: 'direct' | 'data' | 'caller' | 'helper' | 'module';
-  /** Where they meet: a function, a helper, or a data key. */
+  kind: 'direct' | 'data' | 'caller' | 'endpoint' | 'helper' | 'module';
+  /** Where they meet: a function, a helper, a data key, or an endpoint (`POST /api/articles`). */
   at: string;
   /** The changed code on each side that reaches it. */
   a: string;
@@ -1099,8 +1450,9 @@ const STRENGTH: Record<MeetingPoint['kind'], number> = {
   direct: 0,
   data: 1,
   caller: 2,
-  helper: 3,
-  module: 4,
+  endpoint: 3,
+  helper: 4,
+  module: 5,
 };
 /**
  * Every link between the two sides, strongest first: one side's change uses the other's
@@ -1109,7 +1461,10 @@ const STRENGTH: Record<MeetingPoint['kind'], number> = {
  */
 export function meetingPoints(r: ReturnType<typeof possibleInteractions>): MeetingPoint[] {
   const out: MeetingPoint[] = [];
-  const isModule = (id: string) => id.endsWith(`#${MODULE}`);
+  // Top-level code only counts as weak in files that register or re-export other code.
+  const registry = new Set(r.registries ?? []);
+  const isModule = (id: string) =>
+    id.endsWith(`#${MODULE}`) && registry.has(id.slice(0, id.lastIndexOf('#')));
   for (const i of r.functionInteractions) {
     const a = i.viaA.at(-1)!,
       b = i.viaB.at(-1)!;
@@ -1122,9 +1477,24 @@ export function meetingPoints(r: ReturnType<typeof possibleInteractions>): Meeti
     out.push({ kind, at: i.function, a, b, viaA: i.viaA, viaB: i.viaB });
   }
   for (const l of r.sharedLinks) out.push({ kind: l.kind, at: l.via, a: l.a, b: l.b });
+  // The same request runs both changes, even when only the route file ties them together.
+  for (const e of r.sharedEndpoints ?? [])
+    out.push({
+      kind: 'endpoint',
+      at: e.endpoint,
+      a: e.viaA.at(-1)!,
+      b: e.viaB.at(-1)!,
+      viaA: e.viaA,
+      viaB: e.viaB,
+    });
   return out
     .map((p) =>
-      p.kind !== 'module' && isModule(p.a) && isModule(p.b) ? { ...p, kind: 'module' as const } : p,
+      // Route and index files register almost everything, so a link that only exists because
+      // one side edited such top-level code is the weakest kind, not a direct use.
+      (p.kind !== 'module' && p.kind !== 'endpoint' && isModule(p.a) && isModule(p.b)) ||
+      (p.kind === 'direct' && (isModule(p.a) || isModule(p.b)))
+        ? { ...p, kind: 'module' as const }
+        : p,
     )
     .sort(
       (x, y) =>

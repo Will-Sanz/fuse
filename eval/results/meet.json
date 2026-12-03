@@ -5,36 +5,44 @@
     "afterMergeCheck": 42,
     "detection": {
       "direct": {
-        "tp": 16,
-        "fn": 8,
-        "fp": 9,
-        "tn": 9,
-        "recall": "67%",
-        "precision": "64%"
+        "tp": 8,
+        "fn": 16,
+        "fp": 8,
+        "tn": 10,
+        "recall": "33%",
+        "precision": "50%"
       },
       "direct+data": {
-        "tp": 21,
-        "fn": 3,
+        "tp": 15,
+        "fn": 9,
         "fp": 12,
         "tn": 6,
-        "recall": "88%",
-        "precision": "64%"
+        "recall": "63%",
+        "precision": "56%"
       },
       "direct+data+caller": {
-        "tp": 22,
-        "fn": 2,
+        "tp": 16,
+        "fn": 8,
         "fp": 13,
         "tn": 5,
-        "recall": "92%",
-        "precision": "63%"
+        "recall": "67%",
+        "precision": "55%"
+      },
+      "+ same endpoint": {
+        "tp": 18,
+        "fn": 6,
+        "fp": 14,
+        "tn": 4,
+        "recall": "75%",
+        "precision": "56%"
       },
       "all but router/index": {
-        "tp": 23,
-        "fn": 1,
-        "fp": 13,
-        "tn": 5,
-        "recall": "96%",
-        "precision": "64%"
+        "tp": 19,
+        "fn": 5,
+        "fp": 14,
+        "tn": 4,
+        "recall": "79%",
+        "precision": "58%"
       },
       "any link": {
         "tp": 24,
@@ -55,23 +63,47 @@
     },
     "localization": {
       "conflictsWithFunctionLink": 24,
-      "hitAt1": "71%",
+      "hitAt1": "75%",
       "hitAt3": "88%",
-      "mrr": 0.79,
-      "changeSeen": "100%"
+      "mrr": 0.81,
+      "changeSeen": "100%",
+      "evidenceShowsSymbol": "92%"
     },
     "gating": {
       "data": {
-        "skipped": 9,
-        "conflictsLost": ["rw-022", "rw-034", "rw-039"]
+        "skipped": 15,
+        "conflictsLost": [
+          "rw-016",
+          "rw-022",
+          "rw-033",
+          "rw-034",
+          "rw-037",
+          "rw-039",
+          "rw-044",
+          "rw-047",
+          "rw-048"
+        ]
       },
       "caller": {
-        "skipped": 7,
-        "conflictsLost": ["rw-034", "rw-039"]
+        "skipped": 13,
+        "conflictsLost": [
+          "rw-016",
+          "rw-033",
+          "rw-034",
+          "rw-037",
+          "rw-039",
+          "rw-044",
+          "rw-047",
+          "rw-048"
+        ]
+      },
+      "endpoint": {
+        "skipped": 10,
+        "conflictsLost": ["rw-033", "rw-034", "rw-037", "rw-044", "rw-047", "rw-048"]
       },
       "helper": {
-        "skipped": 6,
-        "conflictsLost": ["rw-039"]
+        "skipped": 9,
+        "conflictsLost": ["rw-033", "rw-037", "rw-044", "rw-047", "rw-048"]
       },
       "module": {
         "skipped": 2,
@@ -82,13 +114,27 @@
         "conflictsLost": []
       }
     },
-    "medianMs": 1213
+    "endpoints": {
+      "namedInIntents": 25,
+      "found": 25
+    },
+    "medianMs": 1292
   },
   "results": [
     {
       "id": "rw-001",
       "type": "test",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected GET /api/user",
+        "affected POST /api/users",
+        "affected POST /api/users/login",
+        "affected PUT /api/user"
+      ],
+      "endpointsB": [],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": false,
       "sharedLink": true,
@@ -97,12 +143,23 @@
       "pointedAt": ["createPasswordResetToken", "JWT_SECRET"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 2029
+      "ms": 2043
     },
     {
       "id": "rw-002",
       "type": "build",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected GET /api/articles",
+        "affected GET /api/articles/:slug",
+        "affected GET /api/articles/feed"
+      ],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -113,16 +170,23 @@
         "articlesList",
         "article",
         "articlesListPrisma",
+        "articlesListValidator",
+        "GET /api/articles",
         "articleCreatePrisma"
       ],
       "hitRank": 3,
       "changeSeen": true,
-      "ms": 1617
+      "ms": 1505
     },
     {
       "id": "rw-003",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/articles"],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
@@ -131,26 +195,36 @@
       "pointedAt": ["tagsCreatePrisma", "parseArticleListQuery"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1292
+      "ms": 1287
     },
     {
       "id": "rw-004",
       "type": "textual",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/users/login"],
+      "endpointsB": ["affected POST /api/users/login"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["compareWithHash", "userLogin"],
+      "pointedAt": ["compareWithHash", "userLogin", "POST /api/users/login"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1407
+      "ms": 1394
     },
     {
       "id": "rw-005",
       "type": "textual",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/users/login"],
+      "endpointsB": ["affected POST /api/users/login"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -158,6 +232,7 @@
       "strongest": "direct",
       "pointedAt": [
         "userLogin",
+        "POST /api/users/login",
         "createUserToken",
         "userGetEmailPrisma",
         "compareWithHash",
@@ -165,82 +240,140 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1369
+      "ms": 1319
     },
     {
       "id": "rw-006",
       "type": "textual",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected GET /api/articles/feed"],
+      "endpointsB": ["affected GET /api/articles/feed"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articleFeedPrisma", "article", "articlesFeed"],
+      "pointedAt": ["articleFeedPrisma", "article", "articlesFeed", "GET /api/articles/feed"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1182
+      "ms": 1188
     },
     {
       "id": "rw-007",
       "type": "build",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected GET /api/articles"],
+      "endpointsB": ["added GET /api/profiles/:username/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articlesListPrisma", "getProfileArticles", "articlesList", "articleViewer"],
+      "pointedAt": [
+        "articlesListPrisma",
+        "getProfileArticles",
+        "GET /api/profiles/:username/articles",
+        "articlesList",
+        "articleViewer"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1217
+      "ms": 1143
     },
     {
       "id": "rw-008",
       "type": "build",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected GET /api/profiles/:username",
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow"
+      ],
+      "endpointsB": ["added GET /api/profiles/:username/stats"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["userGetPrisma", "getProfileStats", "getProfile"],
+      "pointedAt": [
+        "userGetPrisma",
+        "getProfileStats",
+        "GET /api/profiles/:username/stats",
+        "getProfile"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1483
+      "ms": 1383
     },
     {
       "id": "rw-009",
       "type": "test",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected GET /api/articles"],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articlesListPrisma", "articlesList", "articleCountPrisma", "article"],
+      "pointedAt": [
+        "articlesListPrisma",
+        "articlesList",
+        "articleCountPrisma",
+        "article",
+        "GET /api/articles"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1329
+      "ms": 1300
     },
     {
       "id": "rw-010",
       "type": "test",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected GET /api/user",
+        "affected POST /api/users",
+        "affected POST /api/users/login",
+        "affected PUT /api/user"
+      ],
+      "endpointsB": ["affected PUT /api/user"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["userViewer", "userUpdate"],
+      "pointedAt": ["userViewer", "userUpdate", "PUT /api/user"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1257
+      "ms": 1266
     },
     {
       "id": "rw-011",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected DELETE /api/articles/:slug"],
+      "endpointsB": ["affected GET /api/tags", "affected POST /api/articles"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -249,40 +382,60 @@
       "pointedAt": ["articleDeletePrisma", "getTags", "tag", "articlesCreate"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1462
+      "ms": 1404
     },
     {
       "id": "rw-012",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected PUT /api/user"],
+      "endpointsB": ["added POST /api/user/password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["userUpdatePrisma", "userChangePassword", "hashPassword"],
+      "pointedAt": [
+        "userUpdatePrisma",
+        "userChangePassword",
+        "POST /api/user/password",
+        "hashPassword"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1312
+      "ms": 1373
     },
     {
       "id": "rw-013",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected PUT /api/articles/:slug"],
+      "endpointsB": ["added GET /api/articles/:slug/stats", "affected GET /api/articles/:slug"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
-      "strongest": "direct",
-      "pointedAt": ["articleUpdatePrisma", "article", "comment", "tag", "user"],
-      "hitRank": 2,
+      "strongest": "data",
+      "pointedAt": ["article", "comment", "tag", "user", "articleUpdatePrisma"],
+      "hitRank": 1,
       "changeSeen": true,
-      "ms": 1183
+      "ms": 1284
     },
     {
       "id": "rw-014",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected DELETE /api/articles/:slug"],
+      "endpointsB": ["affected GET /api/tags"],
+      "evidenceHit": false,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -291,54 +444,79 @@
       "pointedAt": ["articleDeletePrisma", "getTags", "tag"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1353
+      "ms": 1144
     },
     {
       "id": "rw-015",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected GET /api/articles/feed"],
+      "endpointsB": ["affected GET /api/articles/feed"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articleFeedPrisma", "articlesFeed"],
+      "pointedAt": ["articleFeedPrisma", "articlesFeed", "GET /api/articles/feed"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1152
+      "ms": 1453
     },
     {
       "id": "rw-016",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected DELETE /api/articles/:slug"],
+      "endpointsB": ["edited DELETE /api/articles/:slug"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
-      "strongest": "direct",
-      "pointedAt": ["articlesDelete", "requireArticleAuthor", "articleGetPrisma"],
+      "strongest": "endpoint",
+      "pointedAt": [
+        "articlesDelete",
+        "requireArticleAuthor",
+        "DELETE /api/articles/:slug",
+        "articleGetPrisma"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1169
+      "ms": 1273
     },
     {
       "id": "rw-017",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/articles", "affected PUT /api/articles/:slug"],
+      "endpointsB": ["affected POST /api/articles"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "module",
-      "pointedAt": ["slugfy", "articlesCreateValidator"],
+      "strongest": "endpoint",
+      "pointedAt": ["slugfy", "articlesCreateValidator", "POST /api/articles"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1155
+      "ms": 1227
     },
     {
       "id": "rw-018",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": false,
       "sharedLink": true,
@@ -347,12 +525,17 @@
       "pointedAt": ["article", "articlesListPrisma"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1414
+      "ms": 1298
     },
     {
       "id": "rw-019",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected GET /api/tags"],
+      "endpointsB": ["affected DELETE /api/articles/:slug"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -361,17 +544,22 @@
       "pointedAt": ["getTags", "articleDeletePrisma", "tag"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1172
+      "ms": 1464
     },
     {
       "id": "rw-020",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected PUT /api/user"],
+      "endpointsB": ["added POST /api/user/password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "data",
       "pointedAt": [
         "userUpdatePrisma",
         "userSetPasswordPrisma",
@@ -381,12 +569,22 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1165
+      "ms": 1210
     },
     {
       "id": "rw-021",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected GET /api/user",
+        "affected POST /api/users",
+        "affected POST /api/users/login",
+        "affected PUT /api/user"
+      ],
+      "endpointsB": [],
+      "evidenceHit": null,
       "functionLink": false,
       "fileLink": false,
       "sharedLink": false,
@@ -395,12 +593,17 @@
       "pointedAt": [],
       "hitRank": null,
       "changeSeen": true,
-      "ms": 1394
+      "ms": 1146
     },
     {
       "id": "rw-022",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected GET /api/articles"],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
@@ -410,44 +613,70 @@
         "articlesListPrisma",
         "parseArticleListQuery",
         "articlesList",
-        "articlesListValidator"
+        "articlesListValidator",
+        "GET /api/articles"
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1336
+      "ms": 1460
     },
     {
       "id": "rw-023",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/articles"],
+      "endpointsB": ["affected POST /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articlesCreate", "articleCreatePrisma", "tagsCreatePrisma", "articleViewer"],
+      "pointedAt": [
+        "articlesCreate",
+        "POST /api/articles",
+        "articleCreatePrisma",
+        "tagsCreatePrisma",
+        "articleViewer"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1213
+      "ms": 1259
     },
     {
       "id": "rw-024",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected GET /api/articles"],
+      "endpointsB": ["added GET /api/profiles/:username/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articlesListPrisma", "getProfileArticles"],
+      "pointedAt": [
+        "articlesListPrisma",
+        "getProfileArticles",
+        "GET /api/profiles/:username/articles"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1254
+      "ms": 1239
     },
     {
       "id": "rw-025",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 2,
+      "endpointsFound": 2,
+      "endpointsA": ["added GET /api/articles/:slug/comments/count"],
+      "endpointsB": ["added GET /api/tags/:tag/count"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -456,12 +685,17 @@
       "pointedAt": ["countComments", "countTagArticles", "article"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1152
+      "ms": 1196
     },
     {
       "id": "rw-026",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [],
+      "endpointsB": ["affected PUT /api/user"],
+      "evidenceHit": null,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": false,
@@ -470,12 +704,23 @@
       "pointedAt": [],
       "hitRank": null,
       "changeSeen": true,
-      "ms": 1132
+      "ms": 1453
     },
     {
       "id": "rw-027",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected POST /api/users/login",
+        "affected DELETE /api/articles/:slug",
+        "affected GET /api/articles",
+        "affected GET /api/articles/:slug",
+        "affected GET /api/articles/feed"
+      ],
+      "endpointsB": ["added GET /api/tags/counts"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -484,26 +729,43 @@
       "pointedAt": ["article", "getTagCounts", "tag"],
       "hitRank": 2,
       "changeSeen": true,
-      "ms": 1155
+      "ms": 1292
     },
     {
       "id": "rw-028",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/users", "affected POST /api/users/login"],
+      "endpointsB": ["affected POST /api/users", "affected POST /api/users/login"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["userLogin", "userGetEmailPrisma", "usersRegister", "userCreatePrisma"],
+      "pointedAt": [
+        "userLogin",
+        "userGetEmailPrisma",
+        "usersRegister",
+        "userCreatePrisma",
+        "POST /api/users",
+        "POST /api/users/login"
+      ],
       "hitRank": 2,
       "changeSeen": true,
-      "ms": 1434
+      "ms": 1222
     },
     {
       "id": "rw-029",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected PUT /api/articles/:slug"],
+      "endpointsB": ["added GET /api/user/recent", "affected GET /api/articles/:slug"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -512,68 +774,98 @@
       "pointedAt": ["articleUpdatePrisma", "recentArticlesPrisma", "article", "articlesGet"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1193
+      "ms": 1397
     },
     {
       "id": "rw-030",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected GET /api/articles"],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["articlesListPrisma", "articlesList", "article"],
+      "pointedAt": ["articlesListPrisma", "articlesList", "article", "GET /api/articles"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1141
+      "ms": 1184
     },
     {
       "id": "rw-031",
       "type": "build",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected POST /api/users/login"],
+      "endpointsB": ["added GET /api/users/email-taken"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["userGetEmailPrisma", "usersEmailTaken", "userLogin"],
+      "pointedAt": [
+        "userGetEmailPrisma",
+        "usersEmailTaken",
+        "GET /api/users/email-taken",
+        "userLogin"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1388
+      "ms": 1185
     },
     {
       "id": "rw-032",
       "type": "test",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/users"],
+      "endpointsB": ["affected POST /api/users"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "module",
-      "pointedAt": ["userRegisterValidator", "usersRegister"],
+      "strongest": "endpoint",
+      "pointedAt": ["userRegisterValidator", "usersRegister", "POST /api/users"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1189
+      "ms": 1138
     },
     {
       "id": "rw-033",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected PUT /api/user"],
+      "endpointsB": ["added PUT /api/user/image"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "module",
       "pointedAt": ["userUpdateValidator"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1233
+      "ms": 1402
     },
     {
       "id": "rw-034",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["added GET /api/user/favorites"],
+      "endpointsB": ["affected GET /api/articles"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -582,54 +874,95 @@
       "pointedAt": ["userFavorites", "articlesList", "articlesListPrisma", "articleViewer"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1404
+      "ms": 1136
     },
     {
       "id": "rw-035",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added GET /api/tags/:tag"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "data",
       "pointedAt": ["getTags", "getTag", "tag"],
       "hitRank": 2,
       "changeSeen": true,
-      "ms": 1176
+      "ms": 1194
     },
     {
       "id": "rw-036",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected POST /api/articles/:slug/comments"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["createComment", "commentCreatePrisma", "articlesCreate"],
+      "pointedAt": [
+        "createComment",
+        "commentCreatePrisma",
+        "commentCreateValidator",
+        "POST /api/articles/:slug/comments",
+        "articlesCreate"
+      ],
       "hitRank": 2,
       "changeSeen": true,
-      "ms": 1152
+      "ms": 1339
     },
     {
       "id": "rw-037",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected POST /api/articles", "affected PUT /api/articles/:slug"],
+      "endpointsB": [
+        "added GET /api/articles/:slug([a-z0-9-]+)",
+        "removed GET /api/articles/:slug"
+      ],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "module",
       "pointedAt": ["slugfy"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1146
+      "ms": 1172
     },
     {
       "id": "rw-038",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/articles/:slug/comments"],
+      "endpointsB": ["affected POST /api/articles"],
+      "evidenceHit": false,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
@@ -638,26 +971,36 @@
       "pointedAt": ["commentCreateValidator", "articlesCreateValidator"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1418
+      "ms": 1319
     },
     {
       "id": "rw-039",
       "type": "intent",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": ["affected POST /api/articles"],
+      "endpointsB": ["affected POST /api/articles"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "module",
-      "pointedAt": ["articlesCreateValidator", "articleCreatePrisma"],
+      "strongest": "endpoint",
+      "pointedAt": ["articlesCreateValidator", "articleCreatePrisma", "POST /api/articles"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1315
+      "ms": 1131
     },
     {
       "id": "rw-040",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": ["affected GET /api/articles", "affected POST /api/articles"],
+      "endpointsB": ["added GET /api/tags/:tag"],
+      "evidenceHit": true,
       "functionLink": false,
       "fileLink": true,
       "sharedLink": true,
@@ -666,26 +1009,55 @@
       "pointedAt": ["tagsCreatePrisma", "getTag", "tag"],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1173
+      "ms": 1447
     },
     {
       "id": "rw-041",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected GET /api/articles",
+        "affected GET /api/articles/:slug",
+        "affected GET /api/articles/feed"
+      ],
+      "endpointsB": ["affected POST /api/articles", "affected PUT /api/articles/:slug"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
       "strongest": "caller",
-      "pointedAt": ["articleViewer", "slugfy", "articlesCreate", "articlesUpdate"],
+      "pointedAt": [
+        "articleViewer",
+        "slugfy",
+        "articlesCreate",
+        "articlesUpdate",
+        "POST /api/articles",
+        "PUT /api/articles/:slug"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1374
+      "ms": 1295
     },
     {
       "id": "rw-042",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected DELETE /api/articles/:slug/comments/:id([0-9]+)"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -693,6 +1065,7 @@
       "strongest": "direct",
       "pointedAt": [
         "deleteComment",
+        "DELETE /api/articles/:slug/comments/:id([0-9]+)",
         "isModerator",
         "commentDeletePrisma",
         "createComment",
@@ -701,12 +1074,23 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1170
+      "ms": 1230
     },
     {
       "id": "rw-043",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected DELETE /api/articles/:slug/comments/:id([0-9]+)"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -714,6 +1098,7 @@
       "strongest": "direct",
       "pointedAt": [
         "deleteComment",
+        "DELETE /api/articles/:slug/comments/:id([0-9]+)",
         "isModerator",
         "commentDeletePrisma",
         "createComment",
@@ -722,40 +1107,79 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1183
+      "ms": 1548
     },
     {
       "id": "rw-044",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added POST /api/user/confirm-password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "module",
       "pointedAt": ["userGet"],
       "hitRank": null,
       "changeSeen": true,
-      "ms": 1378
+      "ms": 1373
     },
     {
       "id": "rw-045",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added POST /api/user/confirm-password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["compareWithHash", "userConfirmPassword", "userGet", "userLogin"],
+      "pointedAt": [
+        "compareWithHash",
+        "userConfirmPassword",
+        "POST /api/user/confirm-password",
+        "userLogin",
+        "userGet"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1147
+      "ms": 1303
     },
     {
       "id": "rw-046",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected DELETE /api/articles/:slug/comments/:id([0-9]+)"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -763,6 +1187,7 @@
       "strongest": "direct",
       "pointedAt": [
         "deleteComment",
+        "DELETE /api/articles/:slug/comments/:id([0-9]+)",
         "isModerator",
         "commentDeletePrisma",
         "createComment",
@@ -771,54 +1196,104 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1138
+      "ms": 1433
     },
     {
       "id": "rw-047",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added POST /api/user/confirm-password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "module",
       "pointedAt": ["userGet"],
       "hitRank": null,
       "changeSeen": true,
-      "ms": 1152
+      "ms": 1177
     },
     {
       "id": "rw-048",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added POST /api/user/confirm-password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": false,
       "anyLink": true,
-      "strongest": "direct",
+      "strongest": "module",
       "pointedAt": ["userGet"],
       "hitRank": null,
       "changeSeen": true,
-      "ms": 1395
+      "ms": 1198
     },
     {
       "id": "rw-049",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added POST /api/user/confirm-password"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
       "anyLink": true,
       "strongest": "direct",
-      "pointedAt": ["compareWithHash", "userConfirmPassword", "userGet", "userLogin"],
+      "pointedAt": [
+        "compareWithHash",
+        "userConfirmPassword",
+        "POST /api/user/confirm-password",
+        "userLogin",
+        "userGet"
+      ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1158
+      "ms": 1513
     },
     {
       "id": "rw-050",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected DELETE /api/articles/:slug/comments/:id([0-9]+)"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -826,6 +1301,7 @@
       "strongest": "direct",
       "pointedAt": [
         "deleteComment",
+        "DELETE /api/articles/:slug/comments/:id([0-9]+)",
         "isModerator",
         "commentDeletePrisma",
         "createComment",
@@ -834,12 +1310,23 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1115
+      "ms": 1244
     },
     {
       "id": "rw-051",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 0,
+      "endpointsFound": 0,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["affected DELETE /api/articles/:slug/comments/:id([0-9]+)"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -847,6 +1334,7 @@
       "strongest": "direct",
       "pointedAt": [
         "deleteComment",
+        "DELETE /api/articles/:slug/comments/:id([0-9]+)",
         "isModerator",
         "commentDeletePrisma",
         "createComment",
@@ -855,12 +1343,23 @@
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1344
+      "ms": 1180
     },
     {
       "id": "rw-052",
       "type": "runtime",
       "label": "conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added GET /api/articles/:slug/comments/latest"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -869,19 +1368,31 @@
       "pointedAt": [
         "commentsGetPrisma",
         "latestComment",
-        "articlesCreate",
+        "GET /api/articles/:slug/comments/latest",
         "getComments",
         "createComment",
-        "commentViewer"
+        "commentViewer",
+        "articlesCreate"
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1125
+      "ms": 1430
     },
     {
       "id": "rw-053",
       "type": "negative",
       "label": "no_conflict",
+      "endpointsNamed": 1,
+      "endpointsFound": 1,
+      "endpointsA": [
+        "affected DELETE /api/articles/:slug",
+        "affected DELETE /api/articles/:slug/comments/:id([0-9]+)",
+        "affected DELETE /api/articles/:slug/favorite",
+        "affected DELETE /api/profiles/:username/follow",
+        "affected GET /api/articles"
+      ],
+      "endpointsB": ["added GET /api/articles/:slug/comments/latest"],
+      "evidenceHit": true,
       "functionLink": true,
       "fileLink": true,
       "sharedLink": true,
@@ -890,14 +1401,15 @@
       "pointedAt": [
         "commentsGetPrisma",
         "latestComment",
-        "articlesCreate",
+        "GET /api/articles/:slug/comments/latest",
         "getComments",
         "createComment",
-        "commentViewer"
+        "commentViewer",
+        "articlesCreate"
       ],
       "hitRank": 1,
       "changeSeen": true,
-      "ms": 1201
+      "ms": 1307
     }
   ]
 }

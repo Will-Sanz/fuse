@@ -19,8 +19,8 @@ import {
 } from '../server/local';
 import { LocalStore } from '../server/local-store';
 import { createSemanticDemo, createDemo } from '../server/demo';
-import { describePoint } from '../server/map-service';
-import { topPoints, type MeetingPoint } from '../server/map';
+import { changesText } from '../server/map-service';
+import { type MeetingPoint } from '../server/map';
 import type { Review } from '../shared/review';
 import { shellQuote } from '../shared/shell';
 
@@ -67,6 +67,8 @@ export function describeMap(data: Record<string, unknown>) {
     interactions?: { file: string; viaA: string[]; viaB: string[] }[];
     functionInteractions?: { function: string; viaA: string[]; viaB: string[] }[];
     meetingPoints?: MeetingPoint[];
+    changes?: Parameters<typeof changesText>[0];
+    explained?: Parameters<typeof changesText>[1];
     changedA?: string[];
     changedB?: string[];
     file?: { path: string };
@@ -75,30 +77,8 @@ export function describeMap(data: Record<string, unknown>) {
     impact?: { dependents: number };
   };
   if (d.interactions) {
-    const points = (d.meetingPoints ?? []).filter((p) => p.kind !== 'module');
-    const lines = [
-      `A changed: ${d.changedA?.join(', ') || 'nothing'}`,
-      `B changed: ${d.changedB?.join(', ') || 'nothing'}`,
-      '',
-    ];
-    if (points.length) {
-      const top = topPoints(points).slice(0, 5);
-      lines.push('Where the changes meet:');
-      for (const p of top) lines.push(`  ${describePoint(p)}`);
-      if (points.length > top.length)
-        lines.push(
-          `  ${points.length - top.length} weaker link${points.length - top.length === 1 ? '' : 's'} through shared code further away.`,
-        );
-    } else if ((d.meetingPoints ?? []).length) {
-      lines.push('The sides only meet in a router or index file that registers both.');
-    } else if (d.interactions.length) {
-      const best = Math.min(...d.interactions.map((i) => i.viaA.length + i.viaB.length));
-      lines.push('Files that import both changes:');
-      for (const i of d.interactions.filter((x) => x.viaA.length + x.viaB.length === best))
-        lines.push(`  ${i.file}`, `    A: ${i.viaA.join(' -> ')}`, `    B: ${i.viaB.join(' -> ')}`);
-    } else lines.push('No code reaches changes from both sides.');
-    lines.push('', 'Static links: where to look, not proof of a conflict.');
-    return lines.join('\n');
+    if (d.changes && d.explained) return changesText(d.changes, d.explained);
+    return 'No code reaches changes from both sides.';
   }
   if (d.file)
     return [

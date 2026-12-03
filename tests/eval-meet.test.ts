@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarize, symbolNames, type CaseResult } from '../eval/meet';
+import { namedEndpoints, summarize, symbolNames, type CaseResult } from '../eval/meet';
 
 const row = (over: Partial<CaseResult>): CaseResult => ({
   id: 'x',
@@ -13,11 +13,22 @@ const row = (over: Partial<CaseResult>): CaseResult => ({
   pointedAt: [],
   hitRank: null,
   changeSeen: false,
+  endpointsNamed: 0,
+  endpointsFound: 0,
+  endpointsA: [],
+  endpointsB: [],
+  evidenceHit: null,
   ms: 1,
   ...over,
 });
 
 describe('meeting-point evaluation', () => {
+  it('reads endpoints named in an intent', () => {
+    expect(
+      namedEndpoints('Add GET /api/tags/:tag with its count. Also POST /api/user/password.'),
+    ).toEqual(['GET /api/tags/:tag', 'POST /api/user/password']);
+  });
+
   it('reads identifiers from involved symbols, case-insensitively', () => {
     expect([
       ...symbolNames(['process.env.JWT_SECRET', 'Article.body', 'articlesListPrisma']),

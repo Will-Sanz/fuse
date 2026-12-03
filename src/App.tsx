@@ -319,9 +319,9 @@ export default function App() {
               )}
               {!isShowcase && (
                 <section className="review-map-block" aria-labelledby="repo-heading">
-                  <h3 id="repo-heading">Where the changes meet</h3>
+                  <h3 id="repo-heading">How the two changes connect</h3>
                   <p>
-                    Functions and files that reach code changed on both sides. Git can merge both
+                    What each side changes, and the exact code where they meet. Git can merge both
                     changes cleanly and the combined behavior can still break.
                   </p>
                   <ReviewMap
