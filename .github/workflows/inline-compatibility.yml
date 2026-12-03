@@ -2,6 +2,13 @@ name: Verify Codex inline compatibility
 on:
   push:
     paths: ['.github/workflows/inline-compatibility.yml', 'scripts/host-probe/**']
+  pull_request:
+    paths:
+      [
+        '.github/workflows/inline-compatibility.yml',
+        'scripts/host-probe/**',
+        'server/inline-review.ts',
+      ]
   workflow_dispatch:
 permissions:
   contents: read

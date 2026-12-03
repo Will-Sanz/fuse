@@ -251,6 +251,7 @@ export function createMcp(boundRepo?: string) {
   server.registerTool(
     'fuse_open_review',
     {
+      _meta: { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true },
       description:
         'Return a local browser link for the human to inspect the visual, choose behavior, and explicitly create the change. Does not apply code.',
       inputSchema: { repo: repoInput, id: z.string() },

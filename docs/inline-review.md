@@ -61,8 +61,8 @@ the tool name or supplying a fabricated result is not enough. Existing execution
 and application guards still enforce the actual result.
 
 Privacy compatibility is narrowly allowlisted to the exact observed MCP client
-name `codex-mcp-client` and versions `0.166.0-alpha.5.1`, `0.167.0-alpha.3.2`, and
-`0.171.0-alpha.13.2`. This is a compatibility
+name `codex-mcp-client` and versions `0.166.0-alpha.5.1`, `0.167.0-alpha.3.2`,
+`0.171.0-alpha.13.2`, and `0.173.0-alpha.4.1`. This is a compatibility
 check, not authentication and not proof of native display. Other versions/clients
 receive no capability and remain read-only until their projection is verified.
 An unrestricted local process or malicious client remains outside Fuse's scoped-tool
@@ -90,6 +90,8 @@ unverified. Other versions, including the next patch version, stay read-only.
 The December 1 macOS arm64 run verified the published `0.171.0-alpha.13.2`
 engine. Both native probes passed, including accepted and rejected component
 actions. [Probe run](https://github.com/Will-Sanz/fuse/actions/runs/46781805103).
+
+Both native probes passed on the demo Mac with Codex `0.173.0-alpha.4.1` on December 3. A new or unrecognized version shows its reported host identity and offers the existing local review.
 
 In a separate live-host check on November 9, actual Fuse MCP inspection, issue
 reporting and `fuse_present_review` succeeded on a disposable checkout. The user

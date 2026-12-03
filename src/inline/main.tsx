@@ -5,7 +5,7 @@ import { ReviewCard } from './ReviewCard';
 import './inline.css';
 
 type Result = {
-  structuredContent?: { data?: Review };
+  structuredContent?: { data?: Review; unsupportedHost?: string };
   content?: { type: string; text?: string }[];
   _meta?: {
     fuse?: { reviewId?: string; capability?: string; visualPng?: string; visualSvg?: string };
@@ -20,6 +20,7 @@ function App() {
     visualPng?: string;
     visualSvg?: string;
     error?: string;
+    unsupportedHost?: string;
     continuation?: {
       reviewId: string;
       behaviorId: string;
@@ -65,17 +66,18 @@ function App() {
         result.content?.find((item) => item.type === 'text')?.text ||
           'The review could not be updated. Refresh before continuing.',
       );
-    let review = result.structuredContent?.data;
-    if (!review) {
+    let payload = result.structuredContent;
+    if (!payload?.data) {
       const text = result.content?.find((item) => item.type === 'text')?.text;
       if (text) {
         try {
-          review = JSON.parse(text).data;
+          payload = JSON.parse(text);
         } catch {
           /* Ignore unrelated tool notifications. */
         }
       }
     }
+    const review = payload?.data;
     if (
       !review ||
       typeof review.id !== 'string' ||
@@ -121,6 +123,7 @@ function App() {
             ? previous.visualPng
             : undefined,
       pending: actionPending.current || connecting.current,
+      unsupportedHost: privateSession.current ? undefined : payload?.unsupportedHost,
       readOnly: !privateSession.current,
       error: privateSession.current ? undefined : previous.error,
     }));
@@ -173,7 +176,12 @@ function App() {
         try {
           const firstBehavioralReview = !current.current?.behavioral;
           const review = accept(message.params, true);
-          if (firstBehavioralReview && review?.behavioral) void reconnect();
+          if (
+            firstBehavioralReview &&
+            review?.behavioral &&
+            !message.params.structuredContent?.unsupportedHost
+          )
+            void reconnect();
         } catch (error) {
           setState((previous) => ({
             ...previous,
@@ -397,7 +405,7 @@ function App() {
         name: 'fuse_open_review',
         arguments: { repo: review.repository, id: review.id },
       })) as Result;
-      if (result.isError) throw new Error('The legacy browser review could not be opened.');
+      if (result.isError) throw new Error('The local browser review could not be opened.');
       const text = result.content?.find((item) => item.type === 'text')?.text;
       const url = new URL(JSON.parse(text || '{}').data?.url);
       if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname))
@@ -421,7 +429,12 @@ function App() {
       review={state.review}
       visualPng={state.visualPng}
       visualSvg={state.visualSvg}
-      error={state.error}
+      error={
+        state.unsupportedHost
+          ? `Fuse has not verified inline approvals for ${state.unsupportedHost}. Open the local review to continue.`
+          : state.error
+      }
+      unsupportedHost={Boolean(state.unsupportedHost)}
       continuation={
         continuation?.reviewId === state.review.id &&
         continuation.behaviorId === intent?.behaviorId &&

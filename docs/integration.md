@@ -154,7 +154,7 @@ to `fuse_review` after each human interaction. The packaged
 ## Inline presentation candidate
 
 `fuse_present_review(repo, id)` reads the saved review and attaches the self-contained
-`ui://fuse/review-v2.html` card with MIME type `text/html;profile=mcp-app`. Both template
+`ui://fuse/review-v3.html` card with MIME type `text/html;profile=mcp-app`. Both template
 descriptors point to this version. The original `ui://fuse/review.html` address remains
 readable for earlier cards. When updating the bundled UI, version its address so hosts
 fetch the new card. Public review data stays in content and structuredContent.
